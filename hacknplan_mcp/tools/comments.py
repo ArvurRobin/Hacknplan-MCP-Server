@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from hacknplan_mcp.changes import ChangeSet
 from hacknplan_mcp.errors import InvalidInputError
-from hacknplan_mcp.items import ITEM_KINDS, item_label, item_path
+from hacknplan_mcp.items import ITEM_KINDS, id_of_item, item_label, item_path
 from hacknplan_mcp.project import Project
 from hacknplan_mcp.rendering import author_and_date, author_of
 from hacknplan_mcp.schema import integer, string
@@ -47,7 +47,7 @@ def save_comment(
             comment_id = add_comment(change, kind, item, text)
         return change.report(f"Added comment {comment_id} to {label}")
 
-    item_id = item[ITEM_KINDS[kind].id_field]
+    item_id = id_of_item(kind, item)
     path = f"{item_path(project, kind, item_id)}/comments/{comment}"
     old_text = _own_comment(project, kind, item, comment)["text"]
     if old_text == text:
@@ -67,7 +67,7 @@ def save_comment(
 def add_comment(change: ChangeSet, kind: str, item: dict, text: str) -> int:
     """Write a new comment and return its id."""
     project = change.project
-    item_id = item[ITEM_KINDS[kind].id_field]
+    item_id = id_of_item(kind, item)
     path = f"{item_path(project, kind, item_id)}/comments"
     comment_id = project.api.post(path, text)["commentId"]
     # For design elements the API spells this one address without an 's'
@@ -101,7 +101,7 @@ def describe_comments(project: Project, kind: str, item_id: int) -> list[str]:
 
 def _own_comment(project: Project, kind: str, item: dict, comment_id: int) -> dict:
     """Return a comment that the user may edit."""
-    item_id = item[ITEM_KINDS[kind].id_field]
+    item_id = id_of_item(kind, item)
     for comment in read_comments(project, kind, item_id):
         if comment["commentId"] != comment_id:
             continue

@@ -1,6 +1,6 @@
 # Hack'n'Plan server for Claude
 
-Lets Claude work with your Hack'n'Plan projects. It runs on your own Linux server and sleeps when nobody needs it. This is version 1.2.0 ([what changed](CHANGELOG.md)).
+Lets Claude work with your Hack'n'Plan projects. It runs on your own Linux server and sleeps when nobody needs it. This is version 1.2.1 ([what changed](CHANGELOG.md)).
 
 ## Quick start (Ubuntu and Debian)
 
@@ -46,7 +46,7 @@ The same steps with explanations, Caddy and Apache are under [Setup in detail](#
 | `config.ini` | All settings. The only file you need to edit. |
 | `install.sh` | Installs, updates, tests and removes the server. |
 | `server.py` | Starts the program. |
-| `hacknplan_mcp/` | The program. Python 3.8 or newer, no extra packages needed. |
+| `hacknplan_mcp/` | The program. Python 3.8 or newer, no extra packages needed. See [Reading the code](#reading-the-code). |
 | `CHANGELOG.md` | What changed in each version. |
 | `tests/` | Automatic tests. The server doesn't need them. |
 
@@ -211,6 +211,28 @@ To remove the server:
 ```
 sudo bash /opt/hacknplan-mcp/install.sh --remove
 ```
+
+## Reading the code
+
+A request from Claude passes these files in `hacknplan_mcp/` from top to bottom:
+
+| File | What it does |
+| --- | --- |
+| `http_server.py` | Receives the request and checks the secret key. |
+| `protocol.py` | Understands the message (MCP) and builds the answer. |
+| `application.py` | Reads `config.ini` again if it has changed, and runs the tool. |
+| `tools/` | What Claude can do, one file per topic. `registry.py` has the list of tools and checks permissions. |
+| `project.py` | Knows a project and finds names: boards, tags, members and so on. |
+| `items.py` | Reads and changes tasks, boards, milestones, design elements and tags. |
+| `changes.py` | Groups the steps of one change and records how to take it back. |
+| `undo_log.py`, `undo.py` | Store the recorded steps, and take them back. |
+| `api_client.py` | Sends the requests to Hack'n'Plan. |
+
+A good place to start is `tools/tags.py`, a short and complete tool. It checks the whole request first, then changes something inside of `project.start_change()`, and the undo works by itself.
+
+To add a tool, write a function with the `@tool` decorator in a file in `tools/`, and add the file to `tools/__init__.py`. Claude reads the docstring of the function as its description.
+
+Run the tests with `python3 -m unittest`. They don't need a Hack'n'Plan account.
 
 ## If something doesn't work
 

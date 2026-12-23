@@ -46,12 +46,10 @@ class SubtaskChanges:
         self._label = item_label("task", task)
         self._path = f"{item_path(project, 'task', task['workItemId'])}/subtasks"
 
-        self._subtasks = {}
+        self._subtasks: dict[int, dict] = {}
         if any(request.get(name) for name in SUBTASK_INPUTS):
-            self._subtasks = {
-                subtask["subTaskId"]: subtask
-                for subtask in read_subtasks(self._api, self._path)
-            }
+            for subtask in read_subtasks(self._api, self._path):
+                self._subtasks[subtask["subTaskId"]] = subtask
         deletions = [self._find(name) for name in request.get("delete_subtasks", [])]
         self._deletions = list(dict.fromkeys(deletions))  # without duplicates
         self._edits = self._plan_edits(request)
@@ -174,10 +172,9 @@ class SubtaskChanges:
     def _reorder(self, change: ChangeSet, new_ids: list[int]) -> list[str]:
         """Bring the subtasks into the new order."""
         old_order = list(self._subtasks)
-        wanted = [
-            entry_id if entry_id > 0 else new_ids[-entry_id - 1]
-            for entry_id in self._order
-        ]
+        # -1 stands for the first new subtask, -2 for the second (see _plan_order)
+        real_ids = {-count: new_id for count, new_id in enumerate(new_ids, start=1)}
+        wanted = [real_ids.get(entry_id, entry_id) for entry_id in self._order]
         new_order = complete_order(wanted, old_order)
         if new_order == old_order:
             return []

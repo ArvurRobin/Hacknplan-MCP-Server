@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import http.client
 import json
 import ssl
@@ -111,27 +112,14 @@ class HackNPlanApi:
     def download(self, url: str, max_bytes: int) -> bytes:
         """Download an attached file from the address that Hack'n'Plan gave for it."""
         address = urllib.parse.urljoin(self._base_url.geturl() + "/", url)
-        for _ in range(MAX_REDIRECTS + 1):
-            connection = None
-            try:
-                connection, response = self._open_download(address)
-                if response.status in REDIRECTS:
-                    new_address = response.getheader("Location") or ""
-                    address = urllib.parse.urljoin(address, new_address)
-                    continue
-                if response.status != http.client.OK:
-                    raise ApiError(
-                        f"The file can't be downloaded (error {response.status})."
-                    )
-                data = response.read(max_bytes + 1)
-            except (OSError, http.client.HTTPException) as error:
-                raise ApiError(f"The file can't be downloaded ({error}).") from error
-            finally:
-                if connection:
-                    connection.close()
-            if len(data) > max_bytes:
-                raise ApiError("The file is too large to be opened here.")
-            return data
+        try:
+            for _ in range(MAX_REDIRECTS + 1):
+                data, new_address = self._download_or_redirect(address, max_bytes)
+                if data is not None:
+                    return data
+                address = urllib.parse.urljoin(address, new_address)
+        except (OSError, http.client.HTTPException) as error:
+            raise ApiError(f"The file can't be downloaded ({error}).") from error
         raise ApiError("The file can't be downloaded (too many redirects).")
 
     def close(self) -> None:
@@ -166,6 +154,23 @@ class HackNPlanApi:
         answer = response.read()
         retry_after = response.getheader("Retry-After") or ""
         return response.status, answer, int(retry_after) if retry_after.isdigit() else 0
+
+    def _download_or_redirect(
+        self, address: str, max_bytes: int
+    ) -> tuple[bytes | None, str]:
+        """Return the file, or None and the address where it can be found instead."""
+        connection, response = self._open_download(address)
+        with contextlib.closing(connection):
+            if response.status in REDIRECTS:
+                return None, response.getheader("Location") or ""
+            if response.status != http.client.OK:
+                raise ApiError(
+                    f"The file can't be downloaded (error {response.status})."
+                )
+            data = response.read(max_bytes + 1)  # one more shows that it's too large
+        if len(data) > max_bytes:
+            raise ApiError("The file is too large to be opened here.")
+        return data, ""
 
     def _open_download(
         self, address: str
@@ -232,28 +237,31 @@ def _decode_answer(status: int, answer: bytes) -> Any:
         content = answer.decode("utf-8", "replace")[:300]
     if 200 <= status < 300:
         return content
+    raise _explain_error(status, _error_details(content))
 
-    details = _error_details(content)
+
+def _explain_error(status: int, details: str) -> ApiError:
+    """Turn the HTTP status of a refused request into an error people understand."""
     if status == 401:
-        raise ApiError(
+        return ApiError(
             "Hack'n'Plan doesn't accept the API key. Check api_key in config.ini."
         )
     if status == 403:
-        raise ApiError(
+        return ApiError(
             "Hack'n'Plan refused this. The API key or your role in the project doesn't "
             "allow it. Changing boards, milestones and members needs a key with "
             "'Projects: Admin'."
         )
     if status == 404:
-        raise NotFoundError(
+        return NotFoundError(
             "Hack'n'Plan can't find this. The id may be wrong, or it was deleted."
         )
     if status == 409:
-        raise ConflictError(
+        return ConflictError(
             f"Hack'n'Plan says that this isn't possible right now. {details}".strip()
         )
     error_type = ServerError if status >= 500 else ApiError
-    raise error_type(f"Hack'n'Plan answered with error {status}. {details}".strip())
+    return error_type(f"Hack'n'Plan answered with error {status}. {details}".strip())
 
 
 def _error_details(content: object) -> str:

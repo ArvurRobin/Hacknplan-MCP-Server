@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.2.1 (2026-12-23)
+
+This version only makes the code easier to read. Everything works as before, and `config.ini` doesn't need any changes.
+
+- Long functions are split into smaller ones with names of their own: downloading files, reading Excel and PowerPoint files, the design model, showing progress, creating tasks and restoring deleted tasks.
+- Shortcuts that needed a second look are written out, for example when checking numbers, tag names and the order of new subtasks.
+- The README has a new section "Reading the code" with a map of all important files.
+
 ## 1.2.0 (2026-12-23)
 
 ### New

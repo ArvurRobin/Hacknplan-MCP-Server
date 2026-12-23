@@ -74,7 +74,8 @@ def _move_one_by_one(
             continue
         old_place = ids.index(entry_id)
         move(entry_id, indexes[place])
-        # It takes the place of another entry. That one and the next ones move down
+        # It takes the place of another entry. That one and the next ones move down:
+        # when D moves to the top of A B C D, then A, B and C get the next index
         ids.insert(place, ids.pop(old_place))
         moved_down = [index + 1 for index in indexes[place:old_place]]
         indexes[place + 1 : old_place + 1] = moved_down

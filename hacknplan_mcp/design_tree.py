@@ -18,48 +18,59 @@ def build_design_tree(answer: object) -> list[DesignElement]:
     The API reference doesn't say whether elements contain their children or only point
     to their parent. This works with both.
     """
-    entries: dict = {}
-    parent_ids: dict = {}
+    top_level = answer if isinstance(answer, list) else [answer or {}]
+    entries: dict[int, dict] = {}
+    parent_ids: dict[int, int | None] = {}
+    _collect_entries(top_level, None, entries, parent_ids)
 
-    def collect(level: list, parent_id: int | None) -> None:
-        """Remember all elements of one level, and then those inside of them."""
-        for entry in level:
-            element_id = entry.get("designElementId")
-            if element_id and element_id not in entries:
-                entries[element_id] = entry
-                parent_ids[element_id] = parent_id or nested(
-                    entry, "parent", "designElementId"
-                )
-            collect(entry.get("children") or [], element_id or parent_id)
-
-    collect(answer if isinstance(answer, list) else [answer or {}], None)
-
-    children: dict = {}
+    child_ids: dict[int | None, list[int]] = {}
     for element_id, parent_id in parent_ids.items():
+        # An element whose parent is unknown is shown at the top
         known_parent_id = parent_id if parent_id in entries else None
-        children.setdefault(known_parent_id, []).append(element_id)
+        child_ids.setdefault(known_parent_id, []).append(element_id)
+    return _elements_below(None, (), entries, child_ids)
 
-    elements = []
 
-    def add_children(parent_id: int | None, parent_path: tuple) -> None:
-        """Add everything that is inside of an element."""
-        for element_id in children.get(parent_id, []):
-            entry = entries[element_id]
-            name = entry.get("name") or ""
-            path = (*parent_path, name)
-            elements.append(
-                DesignElement(
-                    id=element_id,
-                    name=name,
-                    type=nested(entry, "type", "name"),
-                    parent_id=parent_id,
-                    path=path,
-                    period=format_period(entry),
-                    total_tasks=entry.get("totalWorkItemCount") or 0,
-                    closed_tasks=entry.get("closedWorkItemCount") or 0,
-                )
+def _collect_entries(
+    level: list[dict],
+    parent_id: int | None,
+    entries: dict[int, dict],
+    parent_ids: dict[int, int | None],
+) -> None:
+    """Fill both dictionaries with the elements of one level and all levels below."""
+    for entry in level:
+        element_id = entry.get("designElementId")
+        if element_id and element_id not in entries:
+            entries[element_id] = entry
+            parent_ids[element_id] = parent_id or nested(
+                entry, "parent", "designElementId"
             )
-            add_children(element_id, path)
+        children = entry.get("children") or []
+        _collect_entries(children, element_id or parent_id, entries, parent_ids)
 
-    add_children(None, ())
+
+def _elements_below(
+    parent_id: int | None,
+    parent_path: tuple[str, ...],
+    entries: dict[int, dict],
+    child_ids: dict[int | None, list[int]],
+) -> list[DesignElement]:
+    """Return everything inside of an element, each child followed by its contents."""
+    elements = []
+    for element_id in child_ids.get(parent_id, []):
+        entry = entries[element_id]
+        name = entry.get("name") or ""
+        path = (*parent_path, name)
+        element = DesignElement(
+            id=element_id,
+            name=name,
+            type=nested(entry, "type", "name"),
+            parent_id=parent_id,
+            path=path,
+            period=format_period(entry),
+            total_tasks=entry.get("totalWorkItemCount") or 0,
+            closed_tasks=entry.get("closedWorkItemCount") or 0,
+        )
+        elements.append(element)
+        elements += _elements_below(element_id, path, entries, child_ids)
     return elements

@@ -75,11 +75,8 @@ def create_tasks(project: Project, tasks: list[dict], **shared_fields: str) -> s
             if plan.fields["isStory"]:
                 story_ids[normalize(plan.fields["title"])] = task["workItemId"]
             line = f"Created {describe_task(project, task)}"
-            if plan.stage_id not in (None, nested(task, "stage", "stageId")):
-                # Hack'n'Plan puts every new task into the first stage
-                path = item_path(project, "task", task["workItemId"])
-                project.api.patch(path, {"stageId": plan.stage_id})
-                line += f" | moved to {project.name_of('stage', plan.stage_id)}"
+            if plan.stage_id is not None:
+                line += _move_to_stage(project, task, plan.stage_id)
             lines.append(line)
     return change.report(*lines)
 
@@ -128,6 +125,18 @@ def duplicate_task(
     return change.report(*(f"Created {describe_task(project, new)}" for new in copies))
 
 
+def _move_to_stage(project: Project, new_task: dict, stage_id: int) -> str:
+    """Move a new task, because Hack'n'Plan puts all of them into the first stage.
+
+    Return a note about it, or an empty text if the task is in the right stage already.
+    """
+    if nested(new_task, "stage", "stageId") == stage_id:
+        return ""
+    path = item_path(project, "task", new_task["workItemId"])
+    project.api.patch(path, {"stageId": stage_id})
+    return f" | moved to {project.name_of('stage', stage_id)}"
+
+
 def _plan_task(
     project: Project, request: dict, earlier_plans: list[NewTask]
 ) -> NewTask:
@@ -151,20 +160,28 @@ def _plan_task(
     fields["subTasks"] = request.get("subtasks")
     fields["dependencyIds"] = request.get("depends_on")
 
-    story = normalize(request.get("story", ""))
-    if not story:
-        return NewTask(fields, stage_id, None)
-    if is_story:
+    new_story = None
+    if normalize(request.get("story", "")):
+        fields["parentId"], new_story = _find_story(request, earlier_plans)
+    return NewTask(fields, stage_id, new_story)
+
+
+def _find_story(
+    request: dict, earlier_plans: list[NewTask]
+) -> tuple[int | None, str | None]:
+    """Return the number of an existing story, or the title of one from this call."""
+    if request.get("is_story"):
         raise InvalidInputError("A story can't be part of another story.")
+    story = normalize(request["story"])
     if story in _titles_of_stories(earlier_plans):
-        return NewTask(fields, stage_id, story)
-    if not story.lstrip("#").isdigit():
+        return None, story
+    number = story.lstrip("#")
+    if not number.isdigit():
         raise InvalidInputError(
             f"Story '{request['story']}' isn't in this call. List it before its tasks, "
             "or use the number of an existing story."
         )
-    fields["parentId"] = int(story.lstrip("#"))
-    return NewTask(fields, stage_id, None)
+    return int(number), None
 
 
 def _titles_of_stories(plans: list[NewTask]) -> set[str]:
