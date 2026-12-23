@@ -65,6 +65,24 @@ chmod 640 $CONFIG          # only root and the server can read them
 # Translate the program once, which saves time and memory at every start
 "$PYTHON" -I -m compileall -q $FOLDER/hacknplan_mcp
 
+# ---- packages that open more attachments -----------------------------------
+
+# python3-pil is for large and unusual images, poppler-utils for PDF files. Both are
+# optional, so the server gets installed even if this doesn't work
+PACKAGES=()
+if ! grep -q '^attachments[ \t]*=[ \t]*off' $CONFIG; then
+    "$PYTHON" -c 'import PIL' 2>/dev/null || PACKAGES+=(python3-pil)
+    command -v pdftotext >/dev/null || PACKAGES+=(poppler-utils)
+fi
+if [ ${#PACKAGES[@]} -gt 0 ] && command -v apt-get >/dev/null; then
+    echo "Installing ${PACKAGES[*]} to open images and PDF files. This can take a minute."
+    # Nobody has to answer questions, and none of your other programs is restarted
+    export DEBIAN_FRONTEND=noninteractive NEEDRESTART_SUSPEND=1
+    apt-get -qq update || true
+    apt-get -qq install --no-install-recommends "${PACKAGES[@]}" >/dev/null ||
+        echo "That didn't work. The server runs without them, only some attachments can't be opened."
+fi
+
 # ---- systemd: opens the port, wakes the server up and locks it in ----------
 
 PORT=$(sed -n 's/^port[ \t]*=[ \t]*\([0-9][0-9]*\).*/\1/p' $CONFIG)

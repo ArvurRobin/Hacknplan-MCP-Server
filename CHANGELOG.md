@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.4.4 (2026-12-24)
+
+### Changed
+
+- **`install.sh` installs what attachments need:** `python3-pil` for large and unusual images, and `poppler-utils` for PDF files. Before, you had to do that yourself. It only happens on Debian and Ubuntu, only if they are missing, and not if `attachments` is `off` in `config.ini`. If it fails, the server is installed anyway.
+
 ## 1.4.3 (2026-12-24)
 
 Attachments were tested with the real Hack'n'Plan for the first time. That showed one mistake.
