@@ -22,6 +22,7 @@ from hacknplan_mcp.items import (
 from hacknplan_mcp.project import Project
 from hacknplan_mcp.rendering import author_and_date
 from hacknplan_mcp.schema import boolean, integer, string
+from hacknplan_mcp.stories import keep_own_place
 from hacknplan_mcp.text import labeled, nested
 from hacknplan_mcp.tools.attachments import read_attachments
 from hacknplan_mcp.tools.comments import MAX_COMMENT_LENGTH, read_comments
@@ -195,6 +196,8 @@ class ItemRestorer:
         item_id = id_of_item(kind, item)
         path = item_path(project, kind, item_id)
 
+        fields = self._snapshot["fields"]
+        self._try("the board", keep_own_place, project, kind, item, fields)
         if self._snapshot.get("stage_id"):
             stage = {"stageId": self._snapshot["stage_id"]}
             self._try("the stage", project.api.patch, path, stage)

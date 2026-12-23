@@ -87,6 +87,9 @@ NAMED_FIELDS = {
     "designElementId": "design element",
 }
 
+# What a task takes over from its story, see stories.py
+SHARED_WITH_STORY = ("boardId", "designElementId")
+
 
 def id_of_item(kind: str, item: dict) -> int:
     """Return the id of an item. Hack'n'Plan has a different field for every kind."""
@@ -161,7 +164,9 @@ def find_differences(
 ) -> tuple[dict, dict]:
     """Return the old and the new values of all fields that really change.
 
-    'wanted' has the new values by field, for example {"stageId": 3}.
+    'wanted' has the new values by field, for example {"stageId": 3}. If a task joins a
+    story, its board and design element always count as changed, because Hack'n'Plan
+    replaces them.
     """
     current = current_fields(project, kind, item)
     new = {
@@ -169,17 +174,26 @@ def find_differences(
         for field, value in wanted.items()
         if not is_same_value(field, current.get(field), value)
     }
+    if _joins_story(kind, new):
+        new.update({f: wanted[f] for f in SHARED_WITH_STORY if f in wanted})
     return {field: current.get(field) for field in new}, new
 
 
 def write_fields(project: Project, kind: str, item_id: int, new: dict) -> None:
-    """Change fields of an item."""
-    becomes_task = kind == "task" and new.get("isStory") is False
-    if becomes_task and len(new) > 1:
-        # While a story becomes a task, Hack'n'Plan ignores the category. So the
-        # conversion comes first, and everything else follows in a second request
-        write_fields(project, kind, item_id, {"isStory": False})
-        new = {field: value for field, value in new.items() if field != "isStory"}
+    """Change fields of an item.
+
+    Hack'n'Plan ignores the category while a story becomes a task, and the board and the
+    design element while a task joins a story. So these two steps come first, and
+    everything else follows in another request.
+    """
+    first_field = ""
+    if kind == "task" and new.get("isStory") is False:
+        first_field = "isStory"
+    elif _joins_story(kind, new) and new.keys() & set(SHARED_WITH_STORY):
+        first_field = "parentId"
+    if first_field and len(new) > 1:
+        write_fields(project, kind, item_id, {first_field: new[first_field]})
+        new = {field: value for field, value in new.items() if field != first_field}
     try:
         _send_fields(project, kind, item_id, new)
     except ServerError:
@@ -189,6 +203,11 @@ def write_fields(project: Project, kind: str, item_id: int, new: dict) -> None:
             raise
     finally:
         project.forget(kind)
+
+
+def _joins_story(kind: str, new: dict) -> bool:
+    """Return whether these changes put a task into a story."""
+    return kind == "task" and bool(new.get("parentId"))
 
 
 def _send_fields(project: Project, kind: str, item_id: int, new: dict) -> None:

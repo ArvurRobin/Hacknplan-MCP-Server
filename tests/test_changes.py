@@ -128,6 +128,78 @@ class ConversionTest(ToolTest):
         self.assertEqual(self.category_of(story), 1)
 
 
+class StoryTest(ToolTest):
+    """Hack'n'Plan gives a task the board and the design element of its story."""
+
+    def setUp(self):
+        super().setUp()
+        self.rifle = self.api.add_element("Rifle")
+        self.dragon = self.api.add_element("Dragon")
+        self.story = self.api.add_task(
+            "Story", isStory=True, categoryId=1, boardId=1, designElementId=self.rifle
+        )
+        self.task = self.api.add_task("Task", boardId=2, designElementId=self.dragon)
+
+    def place(self, task_id: int) -> tuple:
+        """Return the board and the design element of a task."""
+        task = self.api.tasks[task_id]
+        return task.get("boardId"), task.get("designElementId")
+
+    def create(self, **fields) -> int:
+        """Create a task in the story and return its number."""
+        task = {"title": "New", "category": "Bug", "story": str(self.story), **fields}
+        self.run_tool("create_tasks", tasks=[task])
+        return max(self.api.tasks)
+
+    def test_new_task_keeps_what_was_asked_for(self):
+        new_task = self.create(board="Release", design_element="Dragon")
+        self.assertEqual(self.place(new_task), (2, self.dragon))
+        new_task = self.create(board="backlog")
+        self.assertEqual(self.place(new_task), (None, self.rifle))
+
+    def test_new_task_follows_the_story_otherwise(self):
+        self.assertEqual(self.place(self.create()), (1, self.rifle))
+
+    def test_copy_is_in_the_same_place(self):
+        self.create(board="Release", design_element="")
+        self.run_tool("duplicate_task", task=self.story)
+        self.assertEqual(self.place(max(self.api.tasks)), (2, None))
+
+    def test_joining_a_story_and_undo(self):
+        answer = self.update_task(self.task, story=self.story)
+        self.assertIn("story: #3, board: Sprint, design element: Rifle", answer)
+        self.assertEqual(self.place(self.task), (1, self.rifle))
+        self.run_tool("undo_change")
+        self.assertEqual(self.place(self.task), (2, self.dragon))
+        self.assertIsNone(self.api.tasks[self.task]["parentId"])
+
+    def test_joining_a_story_with_a_place_of_its_own(self):
+        # It's on this board already, but the story would replace it
+        self.update_task(self.task, story=self.story, board="Release")
+        self.assertEqual(self.place(self.task), (2, self.rifle))
+
+    def test_changing_to_another_story_and_back(self):
+        other_story = self.api.add_task("Other", isStory=True, categoryId=1, boardId=2)
+        task = self.create(board="Release", design_element="Dragon")
+        self.update_task(task, story=other_story)
+        self.assertEqual(self.place(task), (2, None))
+        self.run_tool("undo_change")
+        self.assertEqual(self.place(task), (2, self.dragon))
+        self.assertEqual(self.api.tasks[task]["parentId"], self.story)
+
+    def test_moving_a_story_and_undo(self):
+        follower = self.create()
+        independent = self.create(board="backlog", design_element="Dragon")
+        deleted = self.create(board="backlog")
+        self.update_task(self.story, board="Release")
+        self.assertEqual(self.place(independent), (2, self.dragon))
+        del self.api.tasks[deleted]
+        self.assertIn(f"no task #{deleted}", self.run_tool("undo_change"))
+        self.assertEqual(self.place(self.story), (1, self.rifle))
+        self.assertEqual(self.place(follower), (1, self.rifle))
+        self.assertEqual(self.place(independent), (None, self.dragon))
+
+
 class DesignElementTest(ToolTest):
     """Elements without a description, for which every change gets an error 500."""
 

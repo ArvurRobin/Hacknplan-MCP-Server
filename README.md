@@ -1,6 +1,6 @@
 # Hack'n'Plan server for Claude
 
-Lets Claude work with your Hack'n'Plan projects. It runs on your own Linux server and sleeps when nobody needs it. This is version 1.4.1 ([what changed](CHANGELOG.md)).
+Lets Claude work with your Hack'n'Plan projects. It runs on your own Linux server and sleeps when nobody needs it. This is version 1.4.2 ([what changed](CHANGELOG.md)).
 
 ## Quick start (Ubuntu and Debian)
 
@@ -236,6 +236,7 @@ These words appear everywhere in the code:
 | `tools/` | What Claude can do, one file per topic. `registry.py` has the list of tools and checks permissions, `inputs.py` has what several tools share. |
 | `project.py` | Knows a project and finds names: boards, tags, members and so on. |
 | `items.py` | Reads and changes tasks, boards, milestones, design elements and tags. |
+| `stories.py` | Makes sure that a task in a user story keeps its own board and design element. |
 | `changes.py` | Groups the steps of one change and records how to take it back. |
 | `undo_log.py`, `undo.py` | Store the recorded steps, and take them back. |
 | `api_client.py` | Sends the requests to Hack'n'Plan. |
