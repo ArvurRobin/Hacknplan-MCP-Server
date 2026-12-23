@@ -15,6 +15,7 @@ from hacknplan_mcp.tools.subtasks import SUBTASK_INPUTS, SubtaskChanges
 from hacknplan_mcp.tools.task_fields import (
     TASK_INPUTS,
     category_names,
+    story_category,
     translate_fields,
 )
 
@@ -111,11 +112,13 @@ class TaskUpdate:
         return f"{title}: {', '.join(notes) or 'nothing to change'}"
 
     def _plan_conversion(self) -> None:
-        """Convert a task to a story or back. Stories have no category and no story."""
+        """Convert a task to a story or back. Stories can't be part of another story."""
         is_story = bool(self._task.get("isStory"))
         should_be_story = self._request.get("is_story", is_story)
         if should_be_story and not is_story:
-            self._fields.update(isStory=True, categoryId=None, parentId=None)
+            self._fields.update(isStory=True, parentId=None)
+            self._fields.pop("categoryId", None)
+            self._fields.update(story_category(self._project))
         elif is_story and not should_be_story:
             self._check_can_become_task()
             self._fields["isStory"] = False

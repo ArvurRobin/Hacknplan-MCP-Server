@@ -1,0 +1,231 @@
+"""Changes tasks and design elements in an imitation of Hack'n'Plan, and undoes it."""
+
+from __future__ import annotations
+
+import os
+import tempfile
+import unittest
+
+import hacknplan_mcp.tools  # noqa: F401 (fills the list of tools)
+from hacknplan_mcp import undo_log
+from hacknplan_mcp.context import Context
+from hacknplan_mcp.errors import ApiError, InvalidInputError
+from hacknplan_mcp.settings import Settings
+from hacknplan_mcp.tools.registry import TOOLS
+from tests.fake_hacknplan import FakeHackNPlan
+
+CONFIG = """\
+[hacknplan]
+api_key = test
+[claude]
+secret_key = only-for-tests-xxxxxxxxxxxxxxxxxxxx
+[permissions]
+tasks = write
+boards = write
+design_model = write
+delete = undo
+"""
+
+
+class ToolTest(unittest.TestCase):
+    """Prepares a project and an empty undo log for every test."""
+
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        old_folder = undo_log.DATA_FOLDER
+        self.addCleanup(setattr, undo_log, "DATA_FOLDER", old_folder)
+        undo_log.DATA_FOLDER = folder.name
+        config_file = os.path.join(folder.name, "config.ini")
+        with open(config_file, "w", encoding="utf-8") as file:
+            file.write(CONFIG)
+        self.context = Context(Settings(config_file))
+        self.api = self.context.api = FakeHackNPlan()
+
+    def run_tool(self, name: str, **arguments) -> str:
+        """Call a tool the way Claude does."""
+        return TOOLS[name].run(self.context, arguments)
+
+    def update_task(self, task_id: int, **changes) -> str:
+        """Change one task."""
+        return self.run_tool("update_tasks", tasks=[{"id": task_id, **changes}])
+
+
+class SubtaskTest(ToolTest):
+    """Adding, deleting and sorting subtasks."""
+
+    def setUp(self):
+        super().setUp()
+        self.task = self.api.add_task("Dragon", subTasks=["A", "B", "C"])
+
+    def test_add_with_other_changes(self):
+        answer = self.update_task(self.task, add_subtasks=["D", "E"], comment="Hi")
+        self.assertIn("subtask 'E' added, comment added", answer)
+        self.assertEqual(self.api.subtask_titles(self.task), ["A", "B", "C", "D", "E"])
+
+    def test_undo_of_added_subtasks(self):
+        self.update_task(self.task, add_subtasks=["D", "E"])
+        self.run_tool("undo_change")
+        self.assertEqual(self.api.subtask_titles(self.task), ["A", "B", "C"])
+
+    def test_undo_of_a_deletion_restores_place_and_state(self):
+        self.update_task(self.task, check_subtasks=["B"])
+        self.update_task(self.task, delete_subtasks=["B"])
+        self.assertEqual(self.api.subtask_titles(self.task), ["A", "C"])
+        self.run_tool("undo_change")
+        self.assertEqual(self.api.subtask_titles(self.task), ["A", "B", "C"])
+        states = [entry["isCompleted"] for entry in self.api.subtasks[self.task]]
+        self.assertEqual(states, [False, True, False])
+
+    def test_replacing_a_subtask_whose_id_is_used_again(self):
+        self.update_task(self.task, delete_subtasks=["C"], add_subtasks=["D"])
+        self.assertEqual(self.api.subtask_titles(self.task), ["A", "B", "D"])
+
+    def test_order_when_the_first_round_fails(self):
+        for stubborn_moves in range(12):
+            with self.subTest(stubborn_moves=stubborn_moves):
+                task = self.api.add_task("Dragon", subTasks=["A", "B", "C", "D"])
+                self.api.stubborn_moves = stubborn_moves
+                self.update_task(task, order_subtasks=["D", "B"])
+                self.assertEqual(self.api.subtask_titles(task), ["D", "B", "A", "C"])
+                self.run_tool("undo_change")
+                self.assertEqual(self.api.subtask_titles(task), ["A", "B", "C", "D"])
+
+    def test_order_that_never_works_is_reported(self):
+        self.api.stubborn_moves = 10_000
+        with self.assertRaisesRegex(ApiError, "didn't accept the new order"):
+            self.update_task(self.task, order_subtasks=["C", "B"])
+
+
+class ConversionTest(ToolTest):
+    """Tasks become user stories and the other way round."""
+
+    def category_of(self, task_id: int) -> int:
+        """Return the id of the category."""
+        return self.api.tasks[task_id]["categoryId"]
+
+    def test_task_to_story_and_back(self):
+        story = self.api.add_task("Story", isStory=True, categoryId=1)
+        task = self.api.add_task("Dragon", parentId=story)
+        self.update_task(task, is_story=True)
+        self.assertTrue(self.api.tasks[task]["isStory"])
+        self.assertIsNone(self.api.tasks[task]["parentId"])
+        self.assertEqual(self.category_of(task), 1)
+
+        self.run_tool("undo_change")
+        self.assertFalse(self.api.tasks[task]["isStory"])
+        self.assertEqual(self.api.tasks[task]["parentId"], story)
+        self.assertEqual(self.category_of(task), 2)
+
+    def test_story_to_task_gets_the_category(self):
+        story = self.api.add_task("Story", isStory=True, categoryId=1)
+        self.update_task(story, is_story=False, category="Bug")
+        self.assertFalse(self.api.tasks[story]["isStory"])
+        self.assertEqual(self.category_of(story), 3)
+
+        self.run_tool("undo_change")
+        self.assertTrue(self.api.tasks[story]["isStory"])
+        self.assertEqual(self.category_of(story), 1)
+
+
+class DesignElementTest(ToolTest):
+    """Elements without a description, for which every change gets an error 500."""
+
+    def test_change_without_description_can_be_undone(self):
+        folder = self.api.add_element("Weapons")
+        element = self.api.add_element("Rifle", parentId=folder)
+        changes = {"id": element, "name": "Bow", "parent": ""}
+        answer = self.run_tool("save_design_elements", elements=[changes])
+        self.assertIn("undo_change can take it back", answer)
+        self.assertEqual(self.api.elements[element]["name"], "Bow")
+        self.assertIsNone(self.api.elements[element]["parentId"])
+
+        self.run_tool("undo_change")
+        self.assertEqual(self.api.elements[element]["name"], "Rifle")
+        self.assertEqual(self.api.elements[element]["parentId"], folder)
+
+    def test_real_problem_is_still_reported(self):
+        element = self.api.add_element("Rifle")
+        self.api.saves_changes = False
+        with self.assertRaisesRegex(ApiError, "error 500"):
+            self.run_tool(
+                "save_design_elements", elements=[{"id": element, "name": "Bow"}]
+            )
+
+
+class UndoTest(ToolTest):
+    """Nothing that was added later disappears together with a new item."""
+
+    def test_new_element_with_later_contents_stays(self):
+        self.run_tool(
+            "save_design_elements",
+            elements=[
+                {"name": "Weapons", "type": "System"},
+                {"name": "Rifle", "type": "Object", "parent": "Weapons"},
+            ],
+        )
+        rifle = max(self.api.elements)
+        scope = self.api.add_element("Scope", parentId=rifle)
+        with self.assertRaisesRegex(InvalidInputError, "Scope"):
+            self.run_tool("undo_change")
+        self.assertEqual(len(self.api.elements), 3)
+
+        self.api.elements[scope]["parentId"] = None
+        self.run_tool("undo_change")
+        self.assertEqual(list(self.api.elements), [scope])
+
+    def test_new_story_with_later_tasks_stays(self):
+        self.run_tool(
+            "create_tasks",
+            category="Bug",
+            tasks=[
+                {"title": "Story", "is_story": True},
+                {"title": "Own task", "story": "Story"},
+            ],
+        )
+        story = min(self.api.tasks)
+        task = self.api.add_task("Later task", parentId=story)
+        with self.assertRaisesRegex(InvalidInputError, "Later task"):
+            self.run_tool("undo_change")
+        self.assertEqual(len(self.api.tasks), 3)
+
+        self.api.tasks[task]["parentId"] = None
+        self.run_tool("undo_change")
+        self.assertEqual(list(self.api.tasks), [task])
+
+
+class ProgressTest(ToolTest):
+    """The numbers of a board before and after it has started."""
+
+    def progress(self, **metrics) -> str:
+        """Return the last line of the answer."""
+        self.api.metrics = metrics
+        return self.run_tool("get_progress", board="Sprint").splitlines()[-1]
+
+    def test_started_board_counts_what_was_added_later(self):
+        answer = self.progress(
+            totalWorkItems=1,
+            totalWorkItemsVariation=2,
+            openWorkItems=2,
+            closedWorkItems=1,
+            estimatedCost=2,
+            estimatedCostVariation=5,
+            remainingCost=3,
+        )
+        self.assertIn("1 of 3 tasks done (33%) | estimated 7 h", answer)
+        self.assertIn("remaining 3 h", answer)
+
+    def test_total_that_is_up_to_date_already(self):
+        answer = self.progress(
+            totalWorkItems=3,
+            totalWorkItemsVariation=2,
+            openWorkItems=3,
+            closedWorkItems=0,
+            estimatedCost=7,
+            estimatedCostVariation=5,
+        )
+        self.assertIn("0 of 3 tasks done (0%) | estimated 7 h", answer)
+
+
+if __name__ == "__main__":
+    unittest.main()

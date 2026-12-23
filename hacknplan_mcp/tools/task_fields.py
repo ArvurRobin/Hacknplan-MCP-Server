@@ -6,7 +6,7 @@ from hacknplan_mcp.errors import InvalidInputError
 from hacknplan_mcp.items import current_fields, item_path
 from hacknplan_mcp.project import Project
 from hacknplan_mcp.schema import number, string
-from hacknplan_mcp.text import parse_date
+from hacknplan_mcp.text import normalize, parse_date
 
 # Fields that many tasks often have in common
 SHARED_INPUTS = {
@@ -38,6 +38,9 @@ FIELD_NAMES = {
     "importance": "importanceLevelId",
     "design_element": "designElementId",
 }
+
+# What Hack'n'Plan calls the category that all user stories have
+STORY_CATEGORIES = ("user story", "user stories")
 
 # What Hack'n'Plan decides itself for a new task: the first stage, the last position
 ASSIGNED_BY_HACKNPLAN = ("stageId", "boardIndex", "designElementIndex")
@@ -87,6 +90,17 @@ def fields_for_copy(project: Project, task: dict) -> dict:
         for dependency in project.api.get_list(path)
     ]
     return fields
+
+
+def story_category(project: Project) -> dict:
+    """Return the category for user stories, the way a change needs it.
+
+    A task keeps its old category if it's converted without this one.
+    """
+    for category in project.entries("category"):
+        if normalize(category["name"]) in STORY_CATEGORIES:
+            return {"categoryId": category["categoryId"]}
+    return {}
 
 
 def category_names(project: Project) -> str:

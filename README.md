@@ -1,6 +1,6 @@
 # Hack'n'Plan server for Claude
 
-Lets Claude work with your Hack'n'Plan projects. It runs on your own Linux server and sleeps when nobody needs it. This is version 1.0.0.
+Lets Claude work with your Hack'n'Plan projects. It runs on your own Linux server and sleeps when nobody needs it. This is version 1.1.0 ([what changed](CHANGELOG.md)).
 
 ## Quick start (Ubuntu and Debian)
 
@@ -47,6 +47,7 @@ The same steps with explanations, Caddy and Apache are under [Setup in detail](#
 | `install.sh` | Installs, updates, tests and removes the server. |
 | `server.py` | Starts the program. |
 | `hacknplan_mcp/` | The program. Python 3.8 or newer, no extra packages needed. |
+| `CHANGELOG.md` | What changed in each version. |
 | `tests/` | Automatic tests. The server doesn't need them. |
 
 What Claude can do:
@@ -181,7 +182,7 @@ If you allow or forbid whole areas under `[permissions]`, start a new chat so th
 
 - **Some things aren't possible at all**, because there is no code for them: deleting a project, removing a member, giving somebody admin rights, uploading or deleting attachments.
 - **No task, board, milestone or design element is deleted** unless you change `delete` in `config.ini`.
-- **Undo.** The server remembers its last 200 changes. Ask Claude to take one back. If somebody changed the same thing since, it's left alone. With `delete = no`, new tasks, boards and so on stay in place, because removing them would mean deleting. Use `delete = undo` to allow that.
+- **Undo.** The server remembers its last 200 changes. Ask Claude to take one back. If somebody changed the same thing since, it's left alone. A new story or design element isn't removed while it contains something that was added later. With `delete = no`, new tasks, boards and so on stay in place, because removing them would mean deleting. Use `delete = undo` to allow that.
 - **Typos do no harm.** All names are checked before the first change is made.
 - **Three locks:** the web server lets only Anthropic's addresses in, the server wants your secret key, and it runs as its own user that can only write its undo log.
 - **Your key goes nowhere else.** The server only talks to Hack'n'Plan. Attachments are downloaded from the address that Hack'n'Plan gives for them. If that is another server, it doesn't get your key.

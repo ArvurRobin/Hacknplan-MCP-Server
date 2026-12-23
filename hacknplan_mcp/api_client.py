@@ -10,7 +10,7 @@ import urllib.parse
 from collections.abc import Iterator
 
 from hacknplan_mcp import __version__
-from hacknplan_mcp.errors import ApiError, ConflictError, NotFoundError
+from hacknplan_mcp.errors import ApiError, ConflictError, NotFoundError, ServerError
 
 # Only for type checkers. Importing 'typing' would cost memory at every start.
 TYPE_CHECKING = False
@@ -252,7 +252,8 @@ def _decode_answer(status: int, answer: bytes) -> Any:
         raise ConflictError(
             f"Hack'n'Plan says that this isn't possible right now. {details}".strip()
         )
-    raise ApiError(f"Hack'n'Plan answered with error {status}. {details}".strip())
+    error_type = ServerError if status >= 500 else ApiError
+    raise error_type(f"Hack'n'Plan answered with error {status}. {details}".strip())
 
 
 def _error_details(content: object) -> str:
