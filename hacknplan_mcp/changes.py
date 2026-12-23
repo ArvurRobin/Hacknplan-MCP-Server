@@ -52,7 +52,7 @@ class ChangeSet:
             ) from error
 
     def report(self, *lines: str) -> str:
-        """Return the answer for Claude, with the number that undo_change needs."""
+        """Return the answer for the AI, with the number that undo_change needs."""
         text = "\n".join(lines)
         if self._number is None:
             return text

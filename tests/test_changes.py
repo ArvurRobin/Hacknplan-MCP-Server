@@ -17,7 +17,7 @@ from tests.fake_hacknplan import FakeHackNPlan
 CONFIG = """\
 [hacknplan]
 api_key = test
-[claude]
+[access]
 secret_key = only-for-tests-xxxxxxxxxxxxxxxxxxxx
 [permissions]
 tasks = write
@@ -43,7 +43,7 @@ class ToolTest(unittest.TestCase):
         self.api = self.context.api = FakeHackNPlan()
 
     def run_tool(self, name: str, **arguments) -> str:
-        """Call a tool the way Claude does."""
+        """Call a tool the way the AI does."""
         return TOOLS[name].run(self.context, arguments)
 
     def update_task(self, task_id: int, **changes) -> str:

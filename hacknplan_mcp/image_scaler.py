@@ -1,4 +1,4 @@
-"""Makes an image small enough for Claude.
+"""Makes an image small enough for the AI.
 
 This is a small program of its own. When it ends, all of its memory is free again:
 

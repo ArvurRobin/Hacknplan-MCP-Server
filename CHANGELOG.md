@@ -1,5 +1,30 @@
 # Changelog
 
+## 1.5.0 (2026-12-24)
+
+This version is open to all AIs, not only to Claude. MCP is an open standard, so most of the server already worked with others. But the address filter only let Anthropic in, and names and documentation were written for Claude.
+
+**Updating:** nothing has to change for Claude, and your `config.ini` keeps working as it is. To connect other AIs, set `allowed_ips = all` in `config.ini` and create your web server settings again. `README.md` explains it under "Updating and removing".
+
+### Added
+
+- **`allowed_ips = all`** lets every address through to the server, where the secret key decides who gets in. This is the default for new installations, because many AIs don't publish their addresses. You can still limit the addresses, as before.
+- **README:** which AIs work, and how to add the server to Claude, Mistral, Perplexity, Codex and Gemini CLI.
+
+### Changed
+
+- **`[claude]` in `config.ini` is now called `[access]`.** The old name still works.
+- **Requests from websites:** instead of a list with Anthropic's websites, every website with https may send requests. The secret key is still needed each time.
+- **Neutral words** in all messages, comments, settings and documents.
+
+### Not possible yet
+
+- **ChatGPT's website** can't connect. It only offers OAuth or no sign-in at all, and this server has no OAuth. OpenAI's Codex can send the key and doesn't have this problem.
+
+### Fixed
+
+- **README:** with Apache, new web server settings had no effect after the first installation, because certbot keeps an encrypted copy of the old ones. The steps now include removing it.
+
 ## 1.4.4 (2026-12-24)
 
 ### Changed

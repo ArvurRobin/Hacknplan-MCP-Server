@@ -26,7 +26,7 @@ from hacknplan_mcp.tools.time_tracking import describe_time_entries
 
 MAX_TASKS_OF_A_STORY = 200
 
-# Names for Claude -> names that the API uses
+# Names for the AI -> names that the API uses
 SORT_FIELDS = {
     "id": "id",
     "name": "name",

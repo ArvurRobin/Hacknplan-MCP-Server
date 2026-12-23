@@ -1,4 +1,4 @@
-"""MCP, the protocol between Claude and this server.
+"""MCP, the protocol between the AI and this server.
 
 There are two generations of it. In the modern one, every message carries the version of
 the protocol. In the older one, 'initialize' agrees on a version once.
@@ -15,7 +15,7 @@ from hacknplan_mcp.application import Application
 MODERN_VERSIONS = ("2026-07-28",)
 OLDER_VERSIONS = ("2025-11-25", "2025-06-18", "2025-03-26")
 META_PREFIX = "io.modelcontextprotocol/"
-LIST_LIFETIME = 60_000  # Claude may remember the list of tools for this long (in ms)
+LIST_LIFETIME = 60_000  # the AI may remember the list of tools for this long (in ms)
 
 INVALID_REQUEST = -32600
 METHOD_NOT_FOUND = -32601
@@ -39,7 +39,7 @@ Reply = namedtuple("Reply", "status body")
 
 
 class Message:
-    """A message from Claude."""
+    """A message from the AI."""
 
     def __init__(self, data: dict, headers: dict[str, str]) -> None:
         """Take over the parts of the message that matter."""
@@ -70,7 +70,7 @@ class Message:
 def handle_message(
     application: Application, headers: dict[str, str], data: object
 ) -> Reply:
-    """Answer one message from Claude."""
+    """Answer one message from the AI."""
     if not isinstance(data, dict) or data.get("jsonrpc") != "2.0":
         error = failure(None, INVALID_REQUEST, "Expected a JSON-RPC message.")
         return Reply(400, error)
@@ -116,7 +116,7 @@ def failure(
 
 
 def _success(message: Message, result: dict, lifetime: int | None = None) -> Reply:
-    """Build a successful answer. Claude may remember it for 'lifetime' milliseconds."""
+    """Build a successful answer. The AI may remember it for 'lifetime' milliseconds."""
     if message.is_modern:
         result = {
             "resultType": "complete",
@@ -160,7 +160,7 @@ def _ping(_application: Application, message: Message) -> Reply:
 
 
 def _list_tools(application: Application, message: Message) -> Reply:
-    """Tell Claude what it can do."""
+    """Tell the AI what it can do."""
     tools = [tool.describe() for tool in application.tools().values()]
     return _success(message, {"tools": tools}, LIST_LIFETIME)
 

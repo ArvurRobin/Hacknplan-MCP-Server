@@ -1,4 +1,4 @@
-"""Describes the input of a tool (JSON Schema) and checks what Claude sends."""
+"""Describes the input of a tool (JSON Schema) and checks what the AI sends."""
 
 from __future__ import annotations
 

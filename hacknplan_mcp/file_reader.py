@@ -1,4 +1,4 @@
-"""Turns attached files into something Claude can read: a text or an image."""
+"""Turns attached files into something the AI can read: a text or an image."""
 
 from __future__ import annotations
 
@@ -46,7 +46,7 @@ def read_text(data: bytes) -> str | None:
 
 
 def read_image(data: bytes, max_bytes: int) -> Image:
-    """Return an image in a type and size that Claude can see."""
+    """Return an image in a type and size that the AI can see."""
     mime_type = _image_type(data)
     if mime_type and len(data) <= max_bytes:
         return Image(data, mime_type)
@@ -69,7 +69,7 @@ def read_image(data: bytes, max_bytes: int) -> Image:
 
 
 def _image_type(data: bytes) -> str | None:
-    """Recognize the image types that Claude knows by their first bytes."""
+    """Recognize the image types that the AI knows by their first bytes."""
     if data.startswith(b"\x89PNG\r\n\x1a\n"):
         return "image/png"
     if data.startswith(b"\xff\xd8\xff"):

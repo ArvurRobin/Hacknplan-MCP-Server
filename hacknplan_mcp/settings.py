@@ -32,12 +32,14 @@ DELETE_MODES = ("no", "undo", "yes")
 
 KNOWN_SETTINGS = {
     "hacknplan": ("api_key", "api_url", "projects", "default_project"),
-    "claude": ("secret_key",),
+    "access": ("secret_key",),
     "permissions": (*PERMISSION_LEVELS, "delete"),
     "undo": ("keep",),
     "attachments": ("largest_image_kb",),
     "server": ("domain", "port", "allowed_ips", "sleep_after_minutes", "timezone"),
 }
+# Sections that had another name before 1.5.0. The old name still works
+OLD_SECTION_NAMES = {"access": "claude"}
 
 
 class Settings:
@@ -74,24 +76,24 @@ class Settings:
         self.api_key = self._checked_api_key()
 
     def can_read(self, area: str) -> bool:
-        """Return whether Claude may see this area at all."""
+        """Return whether the AI may see this area at all."""
         return self.permissions[area] != "off"
 
     def can_write(self, area: str) -> bool:
-        """Return whether Claude may change something in this area."""
+        """Return whether the AI may change something in this area."""
         return self.permissions[area] == "write"
 
     def require_read(self, area: str) -> None:
-        """Stop if Claude may not see this area."""
+        """Stop if the AI may not see this area."""
         if not self.can_read(area):
             name = area.replace("_", " ")
-            raise InvalidInputError(f"config.ini doesn't let Claude see: {name}.")
+            raise InvalidInputError(f"config.ini doesn't let the AI see: {name}.")
 
     def require_write(self, area: str) -> None:
-        """Stop if Claude may not change anything in this area."""
+        """Stop if the AI may not change anything in this area."""
         if not self.can_write(area):
             name = area.replace("_", " ")
-            raise InvalidInputError(f"config.ini doesn't let Claude change: {name}.")
+            raise InvalidInputError(f"config.ini doesn't let the AI change: {name}.")
 
     def missing_settings(self) -> list[str]:
         """List what config.ini doesn't mention yet, for example after an update."""
@@ -100,13 +102,17 @@ class Settings:
             for section, names in KNOWN_SETTINGS.items()
             for name in names
             if not self._parser.has_option(section, name)
+            and not self._parser.has_option(OLD_SECTION_NAMES.get(section, ""), name)
         ]
 
     # Converting single values
 
     def _text(self, section: str, name: str, default: str = "") -> str:
         """Return a value as text. An empty value counts as missing."""
-        return self._parser.get(section, name, fallback="").strip() or default
+        value = self._parser.get(section, name, fallback="").strip()
+        if not value and section in OLD_SECTION_NAMES:
+            value = self._parser.get(OLD_SECTION_NAMES[section], name, fallback="")
+        return value.strip() or default
 
     def _list(self, section: str, name: str) -> list[str]:
         """Return the parts of a comma-separated value."""
@@ -140,9 +146,12 @@ class Settings:
 
     def _reject_unknown_settings(self) -> None:
         """Report typos. Ignoring them could leave a protection switched off."""
+        known_settings = dict(KNOWN_SETTINGS)
+        for section, old_name in OLD_SECTION_NAMES.items():
+            known_settings[old_name] = KNOWN_SETTINGS[section]
         for section in self._parser.sections():
             for name in self._parser[section]:
-                if name not in KNOWN_SETTINGS.get(section, ()):
+                if name not in known_settings.get(section, ()):
                     raise SettingsError(
                         f"config.ini: unknown setting '{name}' in [{section}]. "
                         "Is it a typo?"
@@ -169,8 +178,8 @@ class Settings:
         return api_url
 
     def _checked_secret_key(self) -> str:
-        """Return the key that lets Claude in. It must be hard to guess."""
-        secret_key = self._text("claude", "secret_key")
+        """Return the key that lets the AI in. It must be hard to guess."""
+        secret_key = self._text("access", "secret_key")
         if len(secret_key) < MIN_SECRET_KEY_LENGTH:
             raise SettingsError(
                 "config.ini: secret_key is empty or too short. "

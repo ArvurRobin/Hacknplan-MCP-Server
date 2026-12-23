@@ -14,11 +14,11 @@ TOOLS: dict[str, Tool] = {}
 
 
 class Tool:
-    """Turns a function into a tool that Claude can call.
+    """Turns a function into a tool that the AI can call.
 
-    The docstring of the function is what Claude reads about the tool, so it's written
-    for both of you. The function gets the project as its first argument, or the context
-    if 'needs_project' is off. The other arguments are the inputs by their name.
+    The docstring of the function is what the AI reads about the tool, so it's written
+    for the AI and for you. The function gets the project as its first argument, or the
+    context if 'needs_project' is off. The other arguments are the inputs by their name.
 
     'access' is read, write or delete. 'areas' are areas from [permissions] in
     config.ini. The tool is offered if one of them allows this kind of access.
@@ -60,7 +60,7 @@ class Tool:
         return self._access == "read"
 
     def is_allowed(self, settings: Settings) -> bool:
-        """Return whether config.ini lets Claude use this tool."""
+        """Return whether config.ini lets the AI use this tool."""
         if self._access == "delete" and settings.delete_mode != "yes":
             return False
         if self.is_read_only:
@@ -68,7 +68,7 @@ class Tool:
         return any(map(settings.can_write, self._areas or settings.permissions))
 
     def describe(self) -> dict:
-        """Return the entry for the tool list that Claude gets."""
+        """Return the entry for the tool list that the AI gets."""
         return {
             "name": self.name,
             "title": self.title,
@@ -92,7 +92,7 @@ class Tool:
 
 
 def allowed_tools(settings: Settings) -> dict[str, Tool]:
-    """Return the tools that config.ini allows. Claude doesn't even see the others."""
+    """Return the tools that config.ini allows. The AI doesn't even see the others."""
     allowed = [entry for entry in TOOLS.values() if entry.is_allowed(settings)]
     allowed.sort(key=lambda entry: not entry.is_read_only)
     return {entry.name: entry for entry in allowed}
