@@ -1,6 +1,6 @@
 # Hack'n'Plan server for Claude
 
-Lets Claude work with your Hack'n'Plan projects. It runs on your own Linux server and sleeps when nobody needs it. This is version 1.4.3 ([what changed](CHANGELOG.md)).
+Lets Claude work with your Hack'n'Plan projects. It runs on your own Linux server and sleeps when nobody needs it. This is version 1.4.4 ([what changed](CHANGELOG.md)).
 
 ## Quick start (Ubuntu and Debian)
 
@@ -108,11 +108,7 @@ Run the installer again. It tests the key and the server:
 sudo bash /opt/hacknplan-mcp/install.sh
 ```
 
-Two packages are optional. The first lets Claude open large images and types like TGA or PSD, the second PDF files:
-
-```
-sudo apt install python3-pil poppler-utils
-```
+On Debian and Ubuntu, the installer also adds two packages: `python3-pil` for large images and types like TGA or PSD, and `poppler-utils` for PDF files. If you don't want them, set `attachments = off` in the `config.ini` of the downloaded folder before the first run. On other systems, install Pillow and pdftotext yourself.
 
 ### 4. Connect your web server
 
