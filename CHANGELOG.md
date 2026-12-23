@@ -1,5 +1,38 @@
 # Changelog
 
+## 1.4.0 (2026-12-23)
+
+This version is about speed. The tools and their answers are the same as before.
+
+Almost all of the time that Claude waits for an answer is spent between this server and Hack'n'Plan. So that is where most of the gain comes from. Measured with an imitation of Hack'n'Plan that takes 80 ms per answer:
+
+| | 1.3.0 | 1.4.0 |
+| --- | --- | --- |
+| Change a task | 0.29 s | 0.16 s |
+| Read a task with everything | 0.71 s | 0.32 s |
+| Project overview after waking up | 2.01 s | 1.63 s |
+| Search tasks 12 seconds after the last call | 0.32 s | 0.16 s |
+| Link a task to a design element, after another change | 0.50 s | 0.16 s |
+| CPU time of the first call | 22 to 24 ms | 15 to 17 ms |
+| Memory after the first call | 23.5 MB | 22.9 MB |
+
+### Quicker answers
+
+- **Less waiting.** Hack'n'Plan allows five requests per second. Before, there was a pause after each one. Now five go out directly, and only then the server waits. It never sends more than allowed.
+- **The connection stays open for 50 seconds** instead of 10, so the next call doesn't have to open a new one. The server notices if Hack'n'Plan has hung up in the meantime.
+- **Fewer requests.** Changing a task no longer makes the server forget the design model. `get_design_model` always reads it fresh.
+- **One full CPU core** may be used for a moment, instead of half of one. It's the same work, only done sooner. Other programs still go first.
+
+### Less CPU time and memory
+
+- **Certificates:** only the one that is needed is read, not all 150 that Linux knows. Certificates are checked as strictly as before.
+- **Start:** Python doesn't look for things to clean up while the program is still loading. That saves about 6 percent.
+- **Sleeping earlier:** the default for `sleep_after_minutes` is 5 instead of 10. After that, the remembered names are outdated anyway, and a sleeping server needs no memory at all. Your `config.ini` keeps its value, so change it there if you want this.
+
+### For developers
+
+- New tests for the limit of five requests per second and for a connection that was closed in the meantime.
+
 ## 1.3.0 (2026-12-23)
 
 This version makes the server smaller and faster. It has the same tools, answers and settings as before, `config.ini` doesn't need any changes, and older changes can still be undone.

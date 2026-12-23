@@ -6,7 +6,7 @@ the protocol. In the older one, 'initialize' agrees on a version once.
 
 from __future__ import annotations
 
-import base64
+import binascii
 from collections import namedtuple
 
 from hacknplan_mcp import __version__
@@ -185,7 +185,7 @@ def _decode_header(value: str | None) -> str | None:
         return value
     try:
         encoded = value[len(prefix) : -len(suffix)]
-        return base64.b64decode(encoded, validate=True).decode()
+        return binascii.a2b_base64(encoded).decode()
     except ValueError:
         return None
 

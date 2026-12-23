@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-import base64
+import binascii
 
 from hacknplan_mcp.errors import ApiError, InvalidInputError, UnreadableFileError
 from hacknplan_mcp.file_reader import Image, read_image, read_text
@@ -61,7 +61,7 @@ def read_attachment(
         {"type": "text", "text": join_parts(title, note, separator=": ")},
         {
             "type": "image",
-            "data": base64.b64encode(image.data).decode(),
+            "data": binascii.b2a_base64(image.data, newline=False).decode(),
             "mimeType": image.mime_type,
         },
     ]

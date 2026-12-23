@@ -7,6 +7,8 @@ for emails. That would take 2 MB more memory and make every start slower.
 from __future__ import annotations
 
 import functools
+import os
+import select
 import socket
 from io import BufferedReader
 
@@ -41,7 +43,7 @@ class HttpConnection:
             context = _tls_context()
             self._socket = context.wrap_socket(self._socket, server_hostname=name)
         self._stream = self._socket.makefile("rb")
-        self.is_open = True
+        self._is_open = True
 
     def exchange(
         self, method: str, path: str, headers: dict, body: bytes | None, max_size: int
@@ -75,19 +77,40 @@ class HttpConnection:
             self.close()
         return status, answer_headers, content
 
+    def is_usable(self) -> bool:
+        """Return whether another request can be sent.
+
+        Nothing should arrive without a request. If something does, the other side is
+        hanging up.
+        """
+        if not self._is_open:
+            return False
+        has_news, _, _ = select.select([self._socket], [], [], 0)
+        return not has_news
+
     def close(self) -> None:
         """Hang up."""
-        self.is_open = False
+        self._is_open = False
         self._stream.close()
         self._socket.close()
 
 
 @functools.lru_cache
 def _tls_context():
-    """Prepare the encryption. This takes several MB, so it waits until it's needed."""
+    """Prepare the encryption. This takes several MB, so it waits until it's needed.
+
+    Linux has a folder with about 150 certificates. If OpenSSL may look into it by
+    itself, it only reads the one that it needs, instead of all of them.
+    """
     import ssl
 
-    return ssl.create_default_context()
+    context = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)  # this checks who answers
+    folder = ssl.get_default_verify_paths().capath
+    if folder and any(name.endswith(".0") for name in os.listdir(folder)):
+        context.load_verify_locations(capath=folder)
+    else:  # some systems only have one large file
+        context.load_default_certs()
+    return context
 
 
 def send_message(

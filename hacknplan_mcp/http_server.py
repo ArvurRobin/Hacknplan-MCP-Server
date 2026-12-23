@@ -17,7 +17,7 @@ import socket
 from hacknplan_mcp.application import Application, log, log_exception
 from hacknplan_mcp.http_messages import HttpError, read_body, read_head, send_message
 from hacknplan_mcp.protocol import PARSE_ERROR, Reply, failure, handle_message
-from hacknplan_mcp.settings import DEFAULT_PORT
+from hacknplan_mcp.settings import DEFAULT_PORT, DEFAULT_QUIET_MINUTES
 
 try:  # the function behind hmac.compare_digest, which would load 2 MB of OpenSSL
     from _operator import _compare_digest as compare_digest
@@ -38,7 +38,9 @@ def serve(application: Application) -> None:
     listener, was_woken_up = _open_port(application)
     while True:
         settings = application.settings
-        quiet_minutes = settings.sleep_after_minutes if settings else 10
+        quiet_minutes = (
+            settings.sleep_after_minutes if settings else DEFAULT_QUIET_MINUTES
+        )
         can_sleep = was_woken_up and quiet_minutes > 0
         listener.settimeout(quiet_minutes * 60 if can_sleep else None)
         try:

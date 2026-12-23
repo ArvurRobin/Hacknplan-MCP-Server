@@ -148,8 +148,5 @@ class Project:
     # Cache
 
     def forget(self, kind: str) -> None:
-        """Read the names again next time, because something was changed.
-
-        The design model counts its tasks, so it's outdated after every change.
-        """
-        self._cache.forget(kind, "design element")
+        """Read the names again next time, because something was changed."""
+        self._cache.forget(kind)
