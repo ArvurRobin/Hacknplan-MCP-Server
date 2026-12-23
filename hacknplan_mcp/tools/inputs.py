@@ -44,7 +44,7 @@ def find_design_element(project: Project, wanted: str) -> int:
 
 
 def check_name_is_free(kind: str, name: str, existing_names: list[str]) -> None:
-    """Prevent two items with the same name. Claude couldn't tell them apart."""
+    """Prevent two items with the same name. The AI couldn't tell them apart."""
     if normalize(name) in map(normalize, existing_names):
         raise InvalidInputError(
             f"There is already a {kind} called '{name}'. "
@@ -55,7 +55,7 @@ def check_name_is_free(kind: str, name: str, existing_names: list[str]) -> None:
 def translate_details(kind: str, details: dict) -> dict:
     """Translate DETAIL_INPUTS into what Hack'n'Plan expects.
 
-    Only what Claude has sent is included. An empty text empties a field.
+    Only what the AI has sent is included. An empty text empties a field.
     """
     fields = {}
     if "name" in details:

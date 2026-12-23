@@ -1,6 +1,8 @@
-# Hack'n'Plan server for Claude
+# Hack'n'Plan server for AI assistants
 
-Lets Claude work with your Hack'n'Plan projects. It runs on your own Linux server and sleeps when nobody needs it. This is version 1.4.4 ([what changed](CHANGELOG.md)).
+Lets your AI work with your Hack'n'Plan projects. It speaks the Model Context Protocol (MCP), an open standard, so you can use Claude, Mistral, Perplexity, Codex, Gemini CLI and others, even several at once. [Which AIs work](#which-ais-work) has the details, including why ChatGPT's website can't connect yet.
+
+The server runs on your own Linux server and sleeps when nobody needs it. This is version 1.5.0 ([what changed](CHANGELOG.md)).
 
 ## Quick start (Ubuntu and Debian)
 
@@ -29,15 +31,32 @@ sudo nginx -t && sudo systemctl reload nginx
 sudo certbot --nginx -d mcp.your-domain.de
 ```
 
-**4. Add it to Claude** at <https://claude.ai/customize/connectors> as a custom connector with the address `https://mcp.your-domain.de/mcp`. This shows the secret key it asks for:
+**4. Add it to your AI** as a custom connector (or "MCP server") with the address `https://mcp.your-domain.de/mcp`. [Where to find that in your AI](#5-add-it-to-your-ai). This shows the secret key it asks for:
 
 ```
 sudo grep ^secret_key /opt/hacknplan-mcp/config.ini
 ```
 
-Then ask Claude: *Show me my Hack'n'Plan projects.*
+Then ask your AI: *Show me my Hack'n'Plan projects.*
 
 The same steps with explanations, Caddy and Apache are under [Setup in detail](#setup-in-detail). If something fails, see [If something doesn't work](#if-something-doesnt-work).
+
+## Which AIs work
+
+Your AI needs two things: it can use MCP servers over the internet ("remote" or "streamable HTTP"), and it can send a key (often called "API key", "bearer token" or "request header").
+
+| AI | Does it work? |
+| --- | --- |
+| Claude (web, desktop, mobile) | Yes, tested. If your dialog can't send a key, your plan doesn't have that option yet. |
+| Mistral (Le Chat / Vibe) | Should work. It accepts [bearer tokens](https://docs.mistral.ai/vibe/work/connectors/mcp-connectors). |
+| Perplexity | Should work. It accepts [API keys](https://www.perplexity.ai/help-center/en/articles/13915507-adding-custom-remote-connectors). |
+| Codex from OpenAI | Should work. It accepts [bearer tokens](https://learn.chatgpt.com/docs/extend/mcp). |
+| Gemini CLI | Should work. It accepts [request headers](https://geminicli.com/docs/tools/mcp-server). |
+| Grok | Unknown. It has [custom connectors](https://docs.grok.com/grok/connectors), but its documentation doesn't say whether they can send a key. |
+| ChatGPT's website | **Not yet.** It only offers [OAuth or no sign-in at all](https://developers.openai.com/api/docs/guides/developer-mode), and this server has no OAuth. |
+| Others | Yes, if they can do the two things above. |
+
+"Should work" means that the AI's documentation (December 2026) describes everything that is needed, but nobody has tried it with this server yet.
 
 ## What's inside
 
@@ -51,7 +70,7 @@ The same steps with explanations, Caddy and Apache are under [Setup in detail](#
 | `tests/` | Automatic tests. The server doesn't need them. |
 | `pyproject.toml` | Settings for the tools that check the style of the code. The server doesn't need them. |
 
-What Claude can do:
+What your AI can do:
 
 - **Tasks and user stories:** find, read, create, change, duplicate, convert, put in order
 - **Inside of a task:** subtasks, comments, tags, members, dependencies, logged time
@@ -66,11 +85,11 @@ What Claude can do:
 
 You need a Linux server with systemd and a domain. The commands are for Debian and Ubuntu.
 
-For the first try, create a throwaway project in Hack'n'Plan and enter its name under `projects` in step 3. Then Claude can't touch anything else.
+For the first try, create a throwaway project in Hack'n'Plan and enter its name under `projects` in step 3. Then your AI can't touch anything else.
 
 ### 1. Create a Hack'n'Plan key
 
-In Hack'n'Plan, click your picture, then **Settings > API > Create**. Name it `Claude` and tick:
+In Hack'n'Plan, click your picture, then **Settings > API > Create**. Name it `MCP server` and tick:
 
 - Projects: **Read** and **Admin** (Admin is needed for boards, milestones and invitations)
 - Work Items: **Read** and **Write**
@@ -80,7 +99,7 @@ The key is shown only once, so keep the page open until step 3.
 
 ### 2. Point a subdomain at your server
 
-Create an **A record** such as `mcp.your-domain.de` with the IPv4 address of your server. Don't add an AAAA record, because Claude connects over IPv4.
+Create an **A record** such as `mcp.your-domain.de` with the IPv4 address of your server. Don't add an AAAA record, because the settings for nginx in step 4 only listen on IPv4.
 
 ### 3. Install
 
@@ -112,7 +131,7 @@ On Debian and Ubuntu, the installer also adds two packages: `python3-pil` for la
 
 ### 4. Connect your web server
 
-It handles HTTPS and lets only Anthropic's addresses through. Pick the one you already use. If you have none, take nginx, because it needs the least memory.
+It handles HTTPS and passes requests on to the server. Pick the one you already use. If you have none, take nginx, because it needs the least memory.
 
 **nginx**
 
@@ -142,27 +161,70 @@ sudo certbot --apache -d mcp.your-domain.de
 
 If a firewall is active, open ports 80 and 443.
 
-Test it from any computer. **403 is the right answer here**, because only Anthropic's addresses may come in:
+Test it from any computer. **401 is the right answer here**, because the secret key is missing:
 
 ```
 curl -i https://mcp.your-domain.de/mcp
 ```
 
-### 5. Add it to Claude
+#### Optional: only let certain addresses in
 
-Show your secret key:
+By default, every address may knock, and the secret key decides who gets in. That is the only way that works with every AI. If you only use AIs whose addresses you know, enter those under `allowed_ips` in `config.ini` and repeat this step. The test above then answers 403.
+
+- **Claude** (web, desktop, mobile): `160.79.104.0/21, 153.61.208.0/20`, [published by Anthropic](https://platform.claude.com/docs/en/api/ip-addresses)
+- **Programs on your computer**, such as Codex or Gemini CLI: the address of your own internet connection, which often changes
+- **Other AIs:** look for "IP addresses" or "egress" in their documentation. Not every company publishes them.
+
+### 5. Add it to your AI
+
+Show your secret key. It's the same for every AI:
 
 ```
 sudo grep ^secret_key /opt/hacknplan-mcp/config.ini
 ```
 
-1. Open <https://claude.ai/customize/connectors> and choose **Add > Add custom connector**.
-2. Enter the address `https://mcp.your-domain.de/mcp` and continue.
-3. For the sign-in, choose **API key**, paste the secret key and send it as **Authorization: Bearer**.
-   If your dialog has no **API key**, choose **No sign-in**. Under **Request headers**, add `Authorization` with the value `Bearer` + space + your key.
-4. Add it. On the connector's page, you can let the reading tools run without asking and keep the writing tools on "ask".
+Every AI needs the same two things, whatever its menus are called:
 
-Then ask Claude: *Show me my Hack'n'Plan projects.*
+- **Address:** `https://mcp.your-domain.de/mcp`
+- **Key:** your secret key as a bearer token. If you have to enter a header yourself, it's `Authorization` with the value `Bearer` + space + your key. A header `X-API-Key` with only the key works too.
+
+Many AIs ask before they use a tool. You can let the reading tools run without asking and keep the writing tools on "ask".
+
+**Claude**
+
+1. Open <https://claude.ai/customize/connectors> and choose **Add > Add custom connector**.
+2. Enter the address and continue.
+3. For the sign-in, choose **API key**, paste the secret key and send it as **Authorization: Bearer**.
+   If your dialog has no **API key**, choose **No sign-in** and add the header under **Request headers**.
+
+**Mistral**
+
+1. Open **Connectors**, choose **+ Add Connector** and then **Custom MCP Connector**.
+2. Enter a name without spaces and the address, and choose **Connect**.
+3. When it asks how to sign in, use the bearer token.
+
+**Perplexity**
+
+1. Open **Plugins**, choose **Add custom > Add MCP connector** and then **Remote**.
+2. Enter a name and the address. Under **Advanced**, choose **API Key** and paste the secret key.
+
+**Codex**
+
+Add this to `~/.codex/config.toml`, and put the secret key into the environment variable `HACKNPLAN_MCP_KEY`:
+
+```
+[mcp_servers.hacknplan]
+url = "https://mcp.your-domain.de/mcp"
+bearer_token_env_var = "HACKNPLAN_MCP_KEY"
+```
+
+**Gemini CLI**
+
+```
+gemini mcp add --transport http --header "Authorization: Bearer YOUR-SECRET-KEY" hacknplan https://mcp.your-domain.de/mcp
+```
+
+Then ask your AI: *Show me my Hack'n'Plan projects.*
 
 ## Changing settings
 
@@ -174,15 +236,23 @@ sudo python3 /opt/hacknplan-mcp/server.py check
 
 After changing `port`, run `install.sh` and step 4 again. After changing `domain` or `allowed_ips`, run step 4 again.
 
-If you allow or forbid whole areas under `[permissions]`, start a new chat so that Claude sees the new list of tools.
+With Apache, first remove the encrypted copy of the old settings, which certbot has made. Otherwise it stays in use. Certbot then creates it again. If it asks, choose to reinstall the existing certificate:
+
+```
+sudo a2dissite hacknplan-mcp-le-ssl
+sudo rm /etc/apache2/sites-available/hacknplan-mcp-le-ssl.conf
+```
+
+If you allow or forbid whole areas under `[permissions]`, start a new chat so that your AI sees the new list of tools.
 
 ## What keeps you safe
 
 - **Some things aren't possible at all**, because there is no code for them: deleting a project, removing a member, giving somebody admin rights, uploading or deleting attachments.
 - **No task, board, milestone, design element or tag is deleted** unless you change `delete` in `config.ini`.
-- **Undo.** The server remembers its last 200 changes. Ask Claude to take one back. If somebody changed the same thing since, it's left alone. A new story or design element isn't removed while it contains something that was added later, and a new tag isn't removed while tasks use it. With `delete = no`, new tasks, boards and so on stay in place, because removing them would mean deleting. Use `delete = undo` to allow that.
+- **Undo.** The server remembers its last 200 changes. Ask your AI to take one back. If somebody changed the same thing since, it's left alone. A new story or design element isn't removed while it contains something that was added later, and a new tag isn't removed while tasks use it. With `delete = no`, new tasks, boards and so on stay in place, because removing them would mean deleting. Use `delete = undo` to allow that.
 - **Typos do no harm.** All names are checked before the first change is made.
-- **Three locks:** the web server lets only Anthropic's addresses in, the server wants your secret key, and it runs as its own user that can only write its undo log.
+- **Two locks, and a third if you want:** the server wants your secret key, and it runs as its own user that can only write its undo log. You can also [only let certain addresses in](#optional-only-let-certain-addresses-in).
+- **One key for all.** Every AI that has the secret key can do the same, and the undo log doesn't show which AI has made a change.
 - **Your key goes nowhere else.** The server only talks to Hack'n'Plan. Attachments are downloaded from the address that Hack'n'Plan gives for them. If that is another server, it doesn't get your key.
 - **Harmful attachments can't stop the server.** Word, Excel, PowerPoint and OpenDocument files are read by a separate program that may use 150 MB of memory and 60 seconds. Files with impossible columns or a DOCTYPE, which such attacks rely on, are refused.
 
@@ -190,7 +260,7 @@ If you allow or forbid whole areas under `[permissions]`, start a new chat so th
 
 Undo creates the task again with a new number. Description, board, stage, tags, members, subtasks and dependencies are the same as before. Hack'n'Plan always files new comments and logged time under the owner of the API key and with today's date, so their text says who wrote them originally and when.
 
-Two things are lost: attached files, which is why Claude has to ask you before it deletes a task with files, and the links of other tasks that depended on the deleted one.
+Two things are lost: attached files, which is why the AI has to ask you before it deletes a task with files, and the links of other tasks that depended on the deleted one.
 
 ## Updating and removing
 
@@ -201,7 +271,9 @@ git -C Hacknplan-MCP-Server pull
 sudo bash Hacknplan-MCP-Server/install.sh
 ```
 
-If the installer lists new settings, copy those lines from the `config.ini` in the downloaded folder to `/opt/hacknplan-mcp/config.ini`. Then start a new chat, so that Claude sees new tools.
+If the installer lists new settings, copy those lines from the `config.ini` in the downloaded folder to `/opt/hacknplan-mcp/config.ini`. Then start a new chat, so that your AI sees new tools.
+
+**Coming from a version before 1.5.0?** Nothing has to change for Claude. The section `[claude]` is now called `[access]`, but the old name still works. To connect other AIs, set `allowed_ips = all` in `config.ini` and run [step 4](#4-connect-your-web-server) again, because older versions only let Anthropic's addresses in. With Apache, see [Changing settings](#changing-settings) first.
 
 To remove the server:
 
@@ -211,7 +283,7 @@ sudo bash /opt/hacknplan-mcp/install.sh --remove
 
 ## Reading the code
 
-A request from Claude passes these files in `hacknplan_mcp/` from top to bottom. Every function has a short description of what it does.
+A request from the AI passes these files in `hacknplan_mcp/` from top to bottom. Every function has a short description of what it does.
 
 These words appear everywhere in the code:
 
@@ -229,7 +301,7 @@ These words appear everywhere in the code:
 | `http_server.py` | Receives the request and checks the secret key. |
 | `protocol.py` | Understands the message (MCP) and builds the answer. |
 | `application.py` | Reads `config.ini` again if it has changed, and runs the tool. |
-| `tools/` | What Claude can do, one file per topic. `registry.py` has the list of tools and checks permissions, `inputs.py` has what several tools share. |
+| `tools/` | What the AI can do, one file per topic. `registry.py` has the list of tools and checks permissions, `inputs.py` has what several tools share. |
 | `project.py` | Knows a project and finds names: boards, tags, members and so on. |
 | `items.py` | Reads and changes tasks, boards, milestones, design elements and tags. |
 | `stories.py` | Makes sure that a task in a user story keeps its own board and design element. |
@@ -242,22 +314,22 @@ These help them:
 | File | What it does |
 | --- | --- |
 | `cli.py`, `settings.py`, `webserver_config.py` | Commands, `config.ini`, settings for nginx, Apache and Caddy. |
-| `http_messages.py` | Reads and sends HTTP, for requests from Claude and to Hack'n'Plan. |
+| `http_messages.py` | Reads and sends HTTP, for requests from the AI and to Hack'n'Plan. |
 | `file_reader.py`, `office_text.py`, `image_scaler.py` | Turn attachments into text or images. |
 | `rendering.py`, `text.py` | Put tasks, dates, amounts and so on into words. |
 | `schema.py`, `matching.py`, `ordering.py` and others | Check inputs, find names, sort lists. |
 
 A good place to start is `tools/tags.py`, a short and complete tool. It checks the whole request first, then changes something inside of `with ChangeSet(project)`, and the undo works by itself.
 
-As an example, this happens when Claude renames a tag:
+As an example, this happens when the AI renames a tag:
 
-1. `http_server.py` checks the key, and `protocol.py` finds out that Claude wants to call `save_tags`.
+1. `http_server.py` checks the key, and `protocol.py` finds out that the AI wants to call `save_tags`.
 2. `registry.py` checks the input, finds the project and calls the function `save_tags` in `tools/tags.py`.
 3. `save_tags` looks up the tag by its name (`project.py`) and makes sure that the new name is free.
 4. `change.update(...)` compares old and new, sends what is different (`items.py`, `api_client.py`) and writes the old name to the undo log.
 5. `change.report(...)` returns the answer, with the number that `undo_change` needs.
 
-To add a tool, write a function with the `@Tool` decorator in a file in `tools/`. Claude reads the docstring of the function as its description. A new file also has to be listed in `tools/__init__.py`.
+To add a tool, write a function with the `@Tool` decorator in a file in `tools/`. The AI reads the docstring of the function as its description. A new file also has to be listed in `tools/__init__.py`.
 
 The code follows the usual Python style (PEP 8 and PEP 257) with type hints. Two tools check that, with the settings in `pyproject.toml`. The server itself doesn't need them:
 
@@ -285,9 +357,10 @@ sudo journalctl -u hacknplan-mcp -n 30
 
 | What you see | What to do |
 | --- | --- |
-| Claude can't connect, 401 | The secret key in Claude is different from the one in `config.ini`. Remove the connector and add it again. |
-| 403 in the web server's log | Anthropic's addresses have changed. Compare `allowed_ips` with <https://platform.claude.com/docs/en/api/ip-addresses>, then run step 4 again. |
+| The AI can't connect, 401 | The secret key in your AI is different from the one in `config.ini`, or it isn't sent at all. Remove the connector and add it again. |
+| The AI wants to sign in with OAuth | This server has no OAuth. Look for "API key", "bearer token" or "request header" instead. If there is none, this AI can't connect yet. |
+| 403 in the web server's log | `allowed_ips` in `config.ini` doesn't contain the address of your AI, or its addresses have changed. Correct it or use `all`, then run step 4 again. |
 | 502 or 504 | The server doesn't start. Run `install.sh` again, it tests everything. |
 | "Hack'n'Plan refused this" | The Hack'n'Plan key is missing a box from step 1. Create a new one. |
-| Claude can't see an image | Try a smaller number for `largest_image_kb` in `config.ini`. |
+| The AI can't see an image | Try a smaller number for `largest_image_kb` in `config.ini`. |
 | `status=226/NAMESPACE` in the log | Your vServer doesn't support the sandbox: `sudo bash /opt/hacknplan-mcp/install.sh --no-sandbox` |

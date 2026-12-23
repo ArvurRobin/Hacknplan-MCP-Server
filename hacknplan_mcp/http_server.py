@@ -25,13 +25,11 @@ try:  # the function behind hmac.compare_digest, which would load 2 MB of OpenSS
 except ImportError:
     from hmac import compare_digest
 
-ENDPOINT = "/mcp"  # the path in the address that Claude knows
+ENDPOINT = "/mcp"  # the path in the address that the AI knows
 MAX_REQUEST_SIZE = 1024 * 1024  # bytes
 REQUEST_TIMEOUT = 20  # seconds
 SYSTEMD_SOCKET = 3  # systemd always hands over the open port under this number
-ALLOWED_WEBSITES = (
-    r"\w+://([^/]+\.)?(claude\.ai|claude\.com|localhost|127\.0\.0\.1)(:\d+)?"
-)
+LOCAL_ORIGIN = r"http://([^/]+\.)?(localhost|127\.0\.0\.1)(:\d+)?"
 
 
 def serve(application: Application) -> None:
@@ -112,7 +110,7 @@ def _answer(application: Application, headers: dict[str, str], body: bytes) -> R
 def _refuse(
     application: Application, method: str, path: str, headers: dict[str, str]
 ) -> Reply | None:
-    """Return the answer for everybody who isn't Claude, or None if it is Claude."""
+    """Return the answer for everybody who isn't the AI, or None if it is the AI."""
     if path.split("?")[0].rstrip("/") != ENDPOINT:
         return Reply(404, None)
     if application.settings is None:
@@ -120,10 +118,11 @@ def _refuse(
         return Reply(503, {"error": text})
     if not _has_secret_key(headers, application.settings.secret_key):
         return Reply(401, {"error": "Wrong or missing key."})
-    # Only browsers send an origin. This stops other websites from using the server
+    # The key already keeps strangers out, so any AI may come in. But browsers can be
+    # tricked into calling a server in their own network by a website without encryption
     origin = headers.get("origin", "")
-    if "://" in origin and not re.fullmatch(ALLOWED_WEBSITES, origin):
-        return Reply(403, {"error": "This website may not use the server."})
+    if origin.startswith("http://") and not re.fullmatch(LOCAL_ORIGIN, origin):
+        return Reply(403, {"error": "Websites without https may not use the server."})
     if method != "POST":
         return Reply(405, None)
     return None

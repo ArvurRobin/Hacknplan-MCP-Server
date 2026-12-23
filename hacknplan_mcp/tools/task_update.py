@@ -91,7 +91,7 @@ class TaskUpdate:
     """
 
     def __init__(self, project: Project, request: dict) -> None:
-        """Read the task and translate what Claude wants to change."""
+        """Read the task and translate what the AI wants to change."""
         self._project = project
         self._request = request
         self._task = read_item(project, "task", request["id"])

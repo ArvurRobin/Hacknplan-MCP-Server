@@ -1,6 +1,6 @@
 #!/bin/bash
 #
-# Installs the Hack'n'Plan server for Claude. You can run it again at any time:
+# Installs the Hack'n'Plan server for AI assistants. You can run it again at any time:
 # after an update, or to test everything. Your config.ini is never overwritten.
 #
 #   sudo bash install.sh                install, update or test
@@ -48,7 +48,7 @@ if [ "$PWD" != $FOLDER ]; then
     [ -e $CONFIG ] || install -m 600 config.ini $CONFIG
 fi
 
-# Create the secret key for Claude if there is none yet
+# Create the secret key for the AI if there is none yet
 "$PYTHON" - $CONFIG <<'EOF'
 import re, secrets, sys
 with open(sys.argv[1], encoding="utf-8-sig") as file:
@@ -108,7 +108,7 @@ SystemCallFilter=@system-service"
 cat > $UNITS/$NAME.socket <<EOF
 # Created by $FOLDER/install.sh
 [Unit]
-Description=Hack'n'Plan server for Claude (wakes up when needed)
+Description=Hack'n'Plan server for AI assistants (wakes up when needed)
 
 [Socket]
 ListenStream=127.0.0.1:${PORT:-8765}
@@ -120,7 +120,7 @@ EOF
 cat > $UNITS/$NAME.service <<EOF
 # Created by $FOLDER/install.sh
 [Unit]
-Description=Hack'n'Plan server for Claude
+Description=Hack'n'Plan server for AI assistants
 Requires=$NAME.socket
 After=network-online.target
 StartLimitIntervalSec=60
@@ -168,10 +168,12 @@ if "$PYTHON" - $CONFIG <<'EOF'
 import configparser, json, sys, urllib.request
 config = configparser.ConfigParser(interpolation=None)
 config.read(sys.argv[1], encoding="utf-8-sig")
+# Before 1.5.0, the section [access] was called [claude]
+secret_key = config.get("access", "secret_key", fallback="") or config.get("claude", "secret_key", fallback="")
 request = urllib.request.Request(
     f"http://127.0.0.1:{config.get('server', 'port', fallback='8765')}/mcp",
     json.dumps({"jsonrpc": "2.0", "id": 1, "method": "ping"}).encode(),
-    {"Authorization": "Bearer " + config["claude"]["secret_key"]},
+    {"Authorization": "Bearer " + secret_key},
 )
 try:
     urllib.request.build_opener(urllib.request.ProxyHandler({})).open(request, timeout=30).read()

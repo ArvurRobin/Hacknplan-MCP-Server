@@ -16,7 +16,6 @@ server {{
 
     location = /mcp {{
 {rules}
-        deny all;
         proxy_pass http://127.0.0.1:{port};
         proxy_http_version 1.1;
         proxy_set_header Connection "";
@@ -32,7 +31,7 @@ APACHE = """\
 <VirtualHost *:80>
     ServerName {domain}
     <Location "/mcp">
-        Require ip {addresses}
+{rules}
         ProxyPass "http://127.0.0.1:{port}/mcp" timeout=240
     </Location>
 </VirtualHost>"""
@@ -40,8 +39,10 @@ APACHE = """\
 CADDY = """\
 # Created from config.ini by: server.py webserver caddy
 {domain} {{
-    @claude remote_ip {addresses}
-    handle @claude {{
+    @allowed {{
+{rules}
+    }}
+    handle @allowed {{
         reverse_proxy 127.0.0.1:{port}
     }}
     handle {{
@@ -50,6 +51,7 @@ CADDY = """\
 }}"""
 
 TEMPLATES = {"nginx": NGINX, "apache": APACHE, "caddy": CADDY}
+EVERYBODY = "all"  # the value of allowed_ips that lets every address in
 
 
 def create_webserver_config(settings: Settings, webserver: str) -> str:
@@ -64,14 +66,33 @@ def create_webserver_config(settings: Settings, webserver: str) -> str:
         )
     if not settings.allowed_ips:
         raise SettingsError("config.ini: allowed_ips is empty, so nobody can get in.")
-    try:
-        networks = [str(ipaddress.ip_network(text)) for text in settings.allowed_ips]
-    except ValueError as error:
-        raise SettingsError(f"config.ini: allowed_ips: {error}") from None
-
     return TEMPLATES[webserver].format(
         domain=settings.domain,
         port=settings.port,
-        addresses=" ".join(networks),
-        rules="\n".join(f"        allow {network};" for network in networks),
+        rules=_access_rules(webserver, settings.allowed_ips),
     )
+
+
+def _access_rules(webserver: str, allowed_ips: list[str]) -> str:
+    """Return the lines that decide which addresses get through."""
+    if [text.lower() for text in allowed_ips] == [EVERYBODY]:
+        return {
+            "nginx": "        allow all;",
+            "apache": "        Require all granted",
+            "caddy": "        path /mcp",
+        }[webserver]
+    try:
+        networks = [str(ipaddress.ip_network(text)) for text in allowed_ips]
+    except ValueError as error:
+        raise SettingsError(f"config.ini: allowed_ips: {error}") from None
+    addresses = " ".join(networks)
+    return {
+        "nginx": "\n".join(
+            [
+                *(f"        allow {network};" for network in networks),
+                "        deny all;",
+            ]
+        ),
+        "apache": f"        Require ip {addresses}",
+        "caddy": f"        path /mcp\n        remote_ip {addresses}",
+    }[webserver]

@@ -1,4 +1,4 @@
-"""Starts the real server and opens attachments through it, the way Claude does."""
+"""Starts the real server and opens attachments through it, the way the AI does."""
 
 from __future__ import annotations
 
@@ -28,7 +28,7 @@ CONFIG = """\
 [hacknplan]
 api_key = test
 api_url = http://127.0.0.1:{api_port}/v0
-[claude]
+[access]
 secret_key = {secret_key}
 [server]
 port = {port}
@@ -136,7 +136,7 @@ class ServerTest(unittest.TestCase):
 
     def test_version_and_tools(self):
         info = self.send("initialize", {"protocolVersion": "2025-11-25"})
-        self.assertEqual(info["serverInfo"]["version"], "1.4.4")
+        self.assertEqual(info["serverInfo"]["version"], "1.5.0")
         names = [tool["name"] for tool in self.send("tools/list", {})["tools"]]
         self.assertIn("read_attachment", names)
 

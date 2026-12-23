@@ -1,4 +1,4 @@
-"""Reads and sends HTTP messages: requests from Claude and answers from Hack'n'Plan.
+"""Reads and sends HTTP messages: requests from the AI and answers from Hack'n'Plan.
 
 Python's own http.client could do this too, but it also loads everything that is needed
 for emails. That would take 2 MB more memory and make every start slower.

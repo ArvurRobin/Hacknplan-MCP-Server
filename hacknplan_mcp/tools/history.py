@@ -112,7 +112,7 @@ def _choose_change(changes: list[RecordedChange], number: int | None) -> Recorde
 
 
 def _find_project(context: Context, change: RecordedChange) -> Project:
-    """Return the project of a change, if Claude may still use it."""
+    """Return the project of a change, if the AI may still use it."""
     for project in context.projects():
         if project.id == change.project_id:
             return project
@@ -122,7 +122,7 @@ def _find_project(context: Context, change: RecordedChange) -> Project:
 
 
 def _check_permission(project: Project, entry: dict) -> None:
-    """Make sure that Claude may still change this kind of item."""
+    """Make sure that the AI may still change this kind of item."""
     kind, _, _ = entry["item"].rpartition(" ")
     if kind in ITEM_KINDS:
         project.settings.require_write(ITEM_KINDS[kind].area)

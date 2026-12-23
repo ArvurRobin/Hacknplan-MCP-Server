@@ -35,7 +35,7 @@ def main(arguments: list[str]) -> int:
 
 
 def _run_server() -> None:
-    """Answer requests from Claude."""
+    """Answer requests from the AI."""
     # While the program loads, there is nothing to clean up. Afterwards, Python doesn't
     # have to look through it again each time it cleans up
     gc.disable()
@@ -73,13 +73,13 @@ def _check() -> None:
         context.find_project(name)  # complains if there is no such project
     if not projects:
         raise SettingsError(
-            "The key works, but there is no project Claude may use. "
+            "The key works, but there is no project the AI may use. "
             "Check 'projects' in config.ini."
         )
 
     permissions = {**settings.permissions, "delete": settings.delete_mode}
     levels = [f"{area}: {level}" for area, level in permissions.items()]
-    print(f"Claude may      {', '.join(levels)}")
+    print(f"The AI may      {', '.join(levels)}")
     _print_hints(settings)
     print("Everything is fine.")
 

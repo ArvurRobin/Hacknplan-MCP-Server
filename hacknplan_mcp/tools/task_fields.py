@@ -1,4 +1,4 @@
-"""Translates the fields of a task between Claude and Hack'n'Plan."""
+"""Translates the fields of a task between the AI and Hack'n'Plan."""
 
 from __future__ import annotations
 
@@ -59,7 +59,7 @@ ASSIGNED_BY_HACKNPLAN = ("stageId", "boardIndex", "designElementIndex")
 def translate_fields(project: Project, request: dict) -> dict:
     """Translate the inputs of a tool into what Hack'n'Plan expects.
 
-    Only the fields that Claude has sent are included. An empty text empties a field.
+    Only the fields that the AI has sent are included. An empty text empties a field.
     """
     if "title" in request and not request["title"].strip():
         raise InvalidInputError("A task needs a title.")

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Starts the Hack'n'Plan server for Claude.
+"""Starts the Hack'n'Plan server for AI assistants.
 
 All settings are in config.ini. "python3 server.py help" lists the commands.
 """

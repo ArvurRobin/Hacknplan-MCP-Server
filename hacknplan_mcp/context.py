@@ -13,7 +13,7 @@ from hacknplan_mcp.undo_log import UndoLog
 
 
 class Context:
-    """The connection to Hack'n'Plan, the undo log and the projects Claude may use."""
+    """The connection to Hack'n'Plan, the undo log and the projects the AI may use."""
 
     def __init__(self, settings: Settings) -> None:
         """Nothing is requested before it's needed."""
@@ -44,7 +44,7 @@ class Context:
         self._cache.clear()
 
     def _load_projects(self) -> list[Project]:
-        """Read all projects and leave out the ones Claude may not use."""
+        """Read all projects and leave out the ones the AI may not use."""
         allowed = {normalize(name) for name in self.settings.projects}
         return [
             Project(self, data)

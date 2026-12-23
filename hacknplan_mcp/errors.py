@@ -10,7 +10,7 @@ class SettingsError(UserFacingError):
 
 
 class InvalidInputError(UserFacingError):
-    """Claude asked for something that doesn't exist or doesn't make sense."""
+    """The AI asked for something that doesn't exist or doesn't make sense."""
 
 
 class ApiError(UserFacingError):
@@ -30,4 +30,4 @@ class ConflictError(ApiError):
 
 
 class UnreadableFileError(UserFacingError):
-    """An attached file can't be shown to Claude."""
+    """An attached file can't be shown to the AI."""

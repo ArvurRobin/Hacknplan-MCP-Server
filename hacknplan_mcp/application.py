@@ -58,7 +58,7 @@ class Application:
         try:
             settings = Settings(self._config_file)
         except SettingsError as error:
-            # The old settings stay, but only to let Claude in and to tell about it
+            # The old settings stay, but only to let the AI in and to tell about it
             self._problem = str(error)
             log(self._problem)
             return
@@ -69,7 +69,7 @@ class Application:
         time.tzset()
 
     def tools(self) -> dict[str, Tool]:
-        """Return the tools that Claude may use."""
+        """Return the tools that the AI may use."""
         return allowed_tools(self.settings) if self.settings else {}
 
     def run_tool(self, tool: Tool, arguments: object) -> tuple[list[dict], bool]:
