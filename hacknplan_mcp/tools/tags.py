@@ -86,18 +86,18 @@ def _check_names_are_unique(
     changed_ids = [item["tagId"] for item, _ in plans if item]
     if len(set(changed_ids)) < len(changed_ids):
         raise InvalidInputError("A tag is listed twice. Put its changes in one entry.")
-    names = {tag["tagId"]: normalize(tag["name"]) for tag in project.entries("tag")}
+
+    # The names at the time when a tag gets its turn. Earlier ones may be renamed already
+    names = [normalize(tag["name"]) for tag in project.entries("tag")]
     for item, fields in plans:
         if "name" not in fields:
             continue
-        name = normalize(fields["name"])
-        if any(
-            name == other and (item is None or tag_id != item["tagId"])
-            for tag_id, other in names.items()
-        ):
+        if item is not None:
+            names.remove(normalize(item["name"]))
+        new_name = normalize(fields["name"])
+        if new_name in names:
             raise InvalidInputError(
                 f"There is already a tag called '{fields['name']}'. "
                 "To change it, name it as 'tag'."
             )
-        # New tags have no id yet, so their name takes its place
-        names[item["tagId"] if item else name] = name
+        names.append(new_name)

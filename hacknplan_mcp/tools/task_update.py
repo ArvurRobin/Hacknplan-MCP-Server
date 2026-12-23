@@ -40,15 +40,19 @@ TASK_UPDATE_INPUT = record(
 )
 
 # Tags, members and dependencies all work the same way: an id is added to a list of the
-# task or removed from it. Every input has a label, the list and a direction.
+# task or removed from it
+LinkInput = namedtuple("LinkInput", "label list_name is_added")
 LINK_INPUTS = {
-    "add_tags": ("tag", "tags", "added"),
-    "remove_tags": ("tag", "tags", "removed"),
-    "assign": ("member", "users", "added"),
-    "unassign": ("member", "users", "removed"),
-    "depends_on": ("dependency on task", "dependencies", "added"),
-    "no_longer_depends_on": ("dependency on task", "dependencies", "removed"),
+    "add_tags": LinkInput("tag", "tags", is_added=True),
+    "remove_tags": LinkInput("tag", "tags", is_added=False),
+    "assign": LinkInput("member", "users", is_added=True),
+    "unassign": LinkInput("member", "users", is_added=False),
+    "depends_on": LinkInput("dependency on task", "dependencies", is_added=True),
+    "no_longer_depends_on": LinkInput(
+        "dependency on task", "dependencies", is_added=False
+    ),
 }
+# One id that has to be added or removed, and the note about it for the answer
 Link = namedtuple("Link", "list_name linked_id is_added note")
 
 
@@ -149,14 +153,14 @@ class TaskUpdate:
     def _plan_links(self) -> list[Link]:
         """Find out which tags, members and dependencies have to be added or removed."""
         links = []
-        for input_name, (label, list_name, direction) in LINK_INPUTS.items():
+        for input_name, (label, list_name, is_added) in LINK_INPUTS.items():
             wanted = self._request.get(input_name, [])
             existing_ids = self._linked_ids(list_name) if wanted else set()
             for name in wanted:
                 linked_id = self._find_id(list_name, name)
-                is_added = direction == "added"
-                if is_added != (linked_id in existing_ids):
-                    note = f"{label} {name} {direction}"
+                is_done_already = (linked_id in existing_ids) == is_added
+                if not is_done_already:
+                    note = f"{label} {name} {'added' if is_added else 'removed'}"
                     links.append(Link(list_name, linked_id, is_added, note))
         return links
 

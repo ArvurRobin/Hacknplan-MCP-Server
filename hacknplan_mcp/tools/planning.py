@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from hacknplan_mcp.changes import ChangeSet
 from hacknplan_mcp.errors import InvalidInputError
-from hacknplan_mcp.items import ITEM_KINDS, item_label, read_item, set_closed
+from hacknplan_mcp.items import id_of_item, item_label, read_item, set_closed
 from hacknplan_mcp.project import Project
 from hacknplan_mcp.rendering import is_closed_task
 from hacknplan_mcp.schema import boolean, string
@@ -106,7 +106,7 @@ def _find_item(
 
 def _check_nothing_is_open(project: Project, kind: str, item: dict) -> None:
     """Make sure that no open tasks or boards get lost when their container closes."""
-    item_id = item[ITEM_KINDS[kind].id_field]
+    item_id = id_of_item(kind, item)
     if kind == "board":
         tasks = project.tasks(MAX_SEARCHED_TASKS, boardId=item_id)
         open_items = [
@@ -141,7 +141,7 @@ def _save_item(
     if status is not None and should_be_closed != is_closed:
         set_closed(change.project, kind, item, should_be_closed)
         note = "closed" if should_be_closed else "reopened"
-        item_id = item[ITEM_KINDS[kind].id_field]
+        item_id = id_of_item(kind, item)
         change.record(
             f"{kind} {item_id}",
             f"{note.capitalize()} {item_label(kind, item)}",
@@ -181,7 +181,7 @@ def set_default_board(project: Project, board_id: int | None) -> None:
 
 def _describe_result(kind: str, item: dict, notes: list[str]) -> str:
     """Say what happened to a board or milestone."""
-    item_id = item[ITEM_KINDS[kind].id_field]
+    item_id = id_of_item(kind, item)
     changes = ", ".join(notes) or "nothing to change"
     return f"{kind.capitalize()} {item['name']} (id {item_id}): {changes}"
 

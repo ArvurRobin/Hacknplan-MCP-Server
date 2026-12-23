@@ -8,6 +8,7 @@ from hacknplan_mcp.items import (
     create_item,
     describe_field,
     find_differences,
+    id_of_item,
     item_label,
     item_path,
     write_fields,
@@ -88,7 +89,7 @@ class ChangeSet:
     def create(self, kind: str, fields: dict) -> dict:
         """Create an item and return it."""
         item = create_item(self.project, kind, fields)
-        item_id = item[ITEM_KINDS[kind].id_field]
+        item_id = id_of_item(kind, item)
         self.record(
             f"{kind} {item_id}",
             f"Created {item_label(kind, item)}",
@@ -110,7 +111,7 @@ class ChangeSet:
             describe_field(self.project, kind, field, value)
             for field, value in new.items()
         ]
-        item_id = item[ITEM_KINDS[kind].id_field]
+        item_id = id_of_item(kind, item)
         write_fields(self.project, kind, item_id, new)
         self.record(
             f"{kind} {item_id}",

@@ -151,7 +151,7 @@ def _parse_line(row: str) -> dict | None:
         line = json.loads(row)
     except ValueError:
         return None
-    is_complete = isinstance(line, dict) and (
-        line.get("undone") or all(key in line for key in ("time", "project", "steps"))
-    )
-    return line if is_complete and isinstance(line.get("n"), int) else None
+    if not isinstance(line, dict) or not isinstance(line.get("n"), int):
+        return None
+    has_all_fields = all(key in line for key in ("time", "project", "steps"))
+    return line if line.get("undone") or has_all_fields else None

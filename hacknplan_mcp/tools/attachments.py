@@ -6,7 +6,7 @@ import base64
 
 from hacknplan_mcp.errors import ApiError, InvalidInputError, UnreadableFileError
 from hacknplan_mcp.file_reader import Image, read_image, read_text
-from hacknplan_mcp.items import ITEM_KINDS, item_label, item_path
+from hacknplan_mcp.items import ITEM_KINDS, id_of_item, item_label, item_path
 from hacknplan_mcp.matching import find_match
 from hacknplan_mcp.project import Project
 from hacknplan_mcp.rendering import author_and_date
@@ -91,7 +91,7 @@ def describe_attachments(project: Project, kind: str, item_id: int) -> list[str]
 
 def _find_file(project: Project, kind: str, item: dict, wanted: str | None) -> dict:
     """Find an attached file by its name or id."""
-    attachments = read_attachments(project, kind, item[ITEM_KINDS[kind].id_field])
+    attachments = read_attachments(project, kind, id_of_item(kind, item))
     if not attachments:
         raise InvalidInputError(f"Nothing is attached to {item_label(kind, item)}.")
     files = {entry["attachmentId"]: entry["file"] for entry in attachments}

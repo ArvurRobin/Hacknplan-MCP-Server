@@ -141,17 +141,25 @@ def _check_string(schema: dict, value: object, location: str) -> str:
 
 def _check_number(schema: dict, value: object, location: str) -> int | float:
     """Check a number. Ids and amounts can't be negative."""
-    wants_integer = schema["type"] == "integer"
+    must_be_whole = schema["type"] == "integer"
     maximum = schema.get("maximum", MAX_NUMBER)
-    try:
-        checked = float(str(value).lstrip("#").replace(",", "."))
-    except ValueError:
-        checked = -1.0  # it's not a number, which is refused below
-    is_whole = checked.is_integer()
-    if not 0 <= checked <= maximum or (wants_integer and not is_whole):
-        kind = "whole number" if wants_integer else "number"
+    checked = _parse_number(value)
+    if (
+        checked is None
+        or not 0 <= checked <= maximum
+        or (must_be_whole and not checked.is_integer())
+    ):
+        kind = "whole number" if must_be_whole else "number"
         raise InvalidInputError(f"{location} must be a {kind} from 0 to {maximum}.")
-    return int(checked) if is_whole else checked
+    return int(checked) if checked.is_integer() else checked
+
+
+def _parse_number(value: object) -> float | None:
+    """Read numbers like 42, "#42" or "2,5". Return None for everything else."""
+    try:
+        return float(str(value).lstrip("#").replace(",", "."))
+    except ValueError:
+        return None
 
 
 def _check_boolean(_schema: dict, value: object, location: str) -> bool:

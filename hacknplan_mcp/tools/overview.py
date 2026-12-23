@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from hacknplan_mcp.context import Context
 from hacknplan_mcp.errors import InvalidInputError
-from hacknplan_mcp.items import item_path, read_item
+from hacknplan_mcp.items import ITEM_KINDS, item_path, read_item
 from hacknplan_mcp.project import NAME_LISTS, Project
 from hacknplan_mcp.rendering import is_closed_stage
 from hacknplan_mcp.schema import string
@@ -53,28 +53,14 @@ def get_progress(
         raise InvalidInputError(
             "Ask for one board, milestone or design element at a time."
         )
-    path = project.path
-    lines = [project.name]
     if design_element:
-        project.settings.require_read("design_model")
-        element_id = project.design_element_id(design_element)
-        if element_id is None:
-            raise InvalidInputError("Which design element?")
-        path = item_path(project, "design element", element_id)
-        lines = [" > ".join(project.design_element(element_id).path)]
-    elif board or milestone:
-        kind = "board" if board else "milestone"
-        project.settings.require_read(f"{kind}s")
-        item_id = project.id_of(kind, board or milestone)
-        path = item_path(project, kind, item_id)
-        item = read_item(project, kind, item_id)
-        lines = [
-            join_parts(
-                item["name"], format_period(item), item.get("closingDate") and "closed"
-            ),
-            item.get("description") or "",
-            item.get("generalInfo") or "",
-        ]
+        path, lines = _introduce_design_element(project, design_element)
+    elif board:
+        path, lines = _introduce_container(project, "board", board)
+    elif milestone:
+        path, lines = _introduce_container(project, "milestone", milestone)
+    else:
+        path, lines = project.path, [project.name]
 
     metrics = project.api.get(f"{path}/metrics")
     lines.append(_describe_metrics(project, metrics))
@@ -83,6 +69,30 @@ def get_progress(
             name = nested(category, "category", "name") or "Stories"
             lines.append(f"- {name}: {_describe_metrics(project, category)}")
     return "\n".join(line for line in lines if line)
+
+
+def _introduce_design_element(project: Project, wanted: str) -> tuple[str, list[str]]:
+    """Return the address of a design element and the first lines about it."""
+    project.settings.require_read("design_model")
+    element_id = project.design_element_id(wanted)
+    if element_id is None:
+        raise InvalidInputError("Which design element?")
+    title = " > ".join(project.design_element(element_id).path)
+    return item_path(project, "design element", element_id), [title]
+
+
+def _introduce_container(
+    project: Project, kind: str, wanted: str
+) -> tuple[str, list[str]]:
+    """Return the address of a board or milestone and the first lines about it."""
+    project.settings.require_read(ITEM_KINDS[kind].area)
+    item_id = project.id_of(kind, wanted)
+    item = read_item(project, kind, item_id)
+    title = join_parts(
+        item["name"], format_period(item), item.get("closingDate") and "closed"
+    )
+    lines = [title, item.get("description") or "", item.get("generalInfo") or ""]
+    return item_path(project, kind, item_id), lines
 
 
 def _describe_project(project: Project) -> list[str]:
@@ -120,10 +130,10 @@ def _names(project: Project, kind: str) -> str:
 
 def _describe_tags(project: Project) -> str:
     """List all tags with their ids and colors."""
-    descriptions = [
-        f"{tag['name']} (id {join_parts(tag['tagId'], tag.get('color'), separator=', ')})"
-        for tag in project.entries("tag")
-    ]
+    descriptions = []
+    for tag in project.entries("tag"):
+        details = join_parts(f"id {tag['tagId']}", tag.get("color"), separator=", ")
+        descriptions.append(f"{tag['name']} ({details})")
     return ", ".join(descriptions) or "none"
 
 

@@ -74,6 +74,11 @@ NAMED_FIELDS = {
 }
 
 
+def id_of_item(kind: str, item: dict) -> int:
+    """Return the id of an item. Hack'n'Plan has a different field for every kind."""
+    return item[ITEM_KINDS[kind].id_field]
+
+
 def item_path(project: Project, kind: str, item_id: int | None = None) -> str:
     """Return the address of an item, or of the list that new items are added to."""
     path = f"{project.path}/{ITEM_KINDS[kind].path}"
@@ -111,8 +116,8 @@ def create_item(project: Project, kind: str, fields: dict) -> dict:
 
 def item_label(kind: str, item: dict) -> str:
     """Name an item in a way that everybody recognizes: 'task #17 Double jump'."""
-    names = ITEM_KINDS[kind]
-    return f"{kind} #{item[names.id_field]} {item.get(names.name_field)}"
+    name = item.get(ITEM_KINDS[kind].name_field)
+    return f"{kind} #{id_of_item(kind, item)} {name}"
 
 
 def current_fields(project: Project, kind: str, item: dict) -> dict:
@@ -121,36 +126,16 @@ def current_fields(project: Project, kind: str, item: dict) -> dict:
     Hack'n'Plan answers with complete objects, but expects ids when something changes.
     """
     if kind == "task":
-        return {
-            "title": item.get("title"),
-            "description": item.get("description"),
-            "isStory": bool(item.get("isStory")),
-            "parentId": item.get("parentStoryId"),
-            "categoryId": nested(item, "category", "categoryId"),
-            "estimatedCost": item.get("estimatedCost") or 0,
-            "importanceLevelId": nested(item, "importanceLevel", "importanceLevelId"),
-            "boardId": nested(item, "board", "boardId"),
-            "boardIndex": item.get("boardIndex"),
-            "designElementId": nested(item, "designElement", "designElementId"),
-            "designElementIndex": item.get("designElementIndex"),
-            "stageId": nested(item, "stage", "stageId"),
-            "startDate": item.get("startDate"),
-            "dueDate": item.get("dueDate"),
-        }
+        return _task_fields(item)
     if kind == "design element":
-        element = project.design_element(item["designElementId"])
-        return {
-            "designElementTypeId": nested(item, "type", "designElementTypeId"),
-            "name": item.get("name"),
-            "description": item.get("description"),
-            "parentId": element.parent_id,
-            "index": item.get("index"),
-            "startDate": item.get("startDate"),
-            "dueDate": item.get("dueDate"),
-        }
+        return _design_element_fields(project, item)
     if kind == "tag":
-        names = ("name", "color", "icon", "displayIconOnly")
-        return {name: item.get(name) for name in names}
+        return {
+            "name": item.get("name"),
+            "color": item.get("color"),
+            "icon": item.get("icon"),
+            "displayIconOnly": item.get("displayIconOnly"),
+        }
     fields = {
         "name": item.get("name"),
         "generalInfo": item.get("generalInfo"),
@@ -161,6 +146,39 @@ def current_fields(project: Project, kind: str, item: dict) -> dict:
         fields["description"] = item.get("description")
         fields["milestoneId"] = item.get("milestoneId")
     return fields
+
+
+def _task_fields(task: dict) -> dict:
+    """Return the fields of a task or user story that can be changed."""
+    return {
+        "title": task.get("title"),
+        "description": task.get("description"),
+        "isStory": bool(task.get("isStory")),
+        "parentId": task.get("parentStoryId"),
+        "categoryId": nested(task, "category", "categoryId"),
+        "estimatedCost": task.get("estimatedCost") or 0,
+        "importanceLevelId": nested(task, "importanceLevel", "importanceLevelId"),
+        "boardId": nested(task, "board", "boardId"),
+        "boardIndex": task.get("boardIndex"),
+        "designElementId": nested(task, "designElement", "designElementId"),
+        "designElementIndex": task.get("designElementIndex"),
+        "stageId": nested(task, "stage", "stageId"),
+        "startDate": task.get("startDate"),
+        "dueDate": task.get("dueDate"),
+    }
+
+
+def _design_element_fields(project: Project, item: dict) -> dict:
+    """Return the fields of a design element that can be changed."""
+    return {
+        "designElementTypeId": nested(item, "type", "designElementTypeId"),
+        "name": item.get("name"),
+        "description": item.get("description"),
+        "parentId": project.design_element(item["designElementId"]).parent_id,
+        "index": item.get("index"),
+        "startDate": item.get("startDate"),
+        "dueDate": item.get("dueDate"),
+    }
 
 
 def find_differences(
@@ -178,7 +196,8 @@ def find_differences(
 
 def write_fields(project: Project, kind: str, item_id: int, new: dict) -> None:
     """Change fields of an item."""
-    if kind == "task" and new.get("isStory") is False and len(new) > 1:
+    becomes_task = kind == "task" and new.get("isStory") is False
+    if becomes_task and len(new) > 1:
         # While a story becomes a task, Hack'n'Plan ignores the category. So the
         # conversion comes first, and everything else follows in a second request
         write_fields(project, kind, item_id, {"isStory": False})
@@ -218,10 +237,9 @@ def _is_saved(project: Project, kind: str, item_id: int, new: dict) -> bool:
 
 def set_closed(project: Project, kind: str, item: dict, should_be_closed: bool) -> None:
     """Close or reopen a board or milestone. This has an address of its own."""
-    names = ITEM_KINDS[kind]
-    path = f"{item_path(project, kind, item[names.id_field])}/closure"
+    path = f"{item_path(project, kind, id_of_item(kind, item))}/closure"
     if should_be_closed:
-        project.api.post(path, names.closing_body)
+        project.api.post(path, ITEM_KINDS[kind].closing_body)
     else:
         project.api.delete(path)
     project.forget(kind)
@@ -241,7 +259,7 @@ def is_same_value(field: str, first, second) -> bool:
     """Compare two values of a field. No text and an empty text are the same."""
     if field.endswith("Date"):
         return format_date(first) == format_date(second)
-    if field == "color":
+    if field == "color":  # '#FF0000' and '#ff0000' are the same
         return (first or "").lower() == (second or "").lower()
     return (first or None) == (second or None)
 
@@ -267,8 +285,9 @@ def _describe_value(project: Project, kind: str, field: str, value) -> str:
     if field.endswith("Date"):
         return format_date(value)
     if field == "parentId":
-        is_task = kind == "task"
-        return f"#{value}" if is_task else project.name_of("design element", value)
+        if kind == "task":
+            return f"#{value}"
+        return project.name_of("design element", value)
     if field in NAMED_FIELDS:
         return project.name_of(NAMED_FIELDS[field], value)
     return str(value)

@@ -79,11 +79,7 @@ def _read_lines(archive: zipfile.ZipFile) -> Iterator[str]:
     elif "xl/workbook.xml" in names:
         yield from _read_workbook(archive)
     elif "ppt/presentation.xml" in names:
-        slides = [name for name in names if re.match(r"ppt/slides/slide\d+\.xml", name)]
-        slides.sort(key=lambda name: int(re.findall(r"\d+", name)[0]))
-        for number, name in enumerate(slides, start=1):
-            yield f"--- Slide {number} ---"
-            yield from _read_document(archive, name)
+        yield from _read_presentation(archive)
     elif "content.xml" in names:  # LibreOffice and other OpenDocument programs
         yield from _read_document(archive, "content.xml")
     else:
@@ -111,28 +107,55 @@ def _read_document(archive: zipfile.ZipFile, name: str) -> Iterator[str]:
             cells = None
 
 
+def _read_presentation(archive: zipfile.ZipFile) -> Iterator[str]:
+    """Return the text of all slides in the order of their file names."""
+    numbered_slides = []
+    for name in archive.namelist():
+        match = re.match(r"ppt/slides/slide(\d+)\.xml", name)
+        if match:
+            numbered_slides.append((int(match[1]), name))
+    numbered_slides.sort(key=lambda slide: slide[0])
+    for position, (_, name) in enumerate(numbered_slides, start=1):
+        yield f"--- Slide {position} ---"
+        yield from _read_document(archive, name)
+
+
 def _read_workbook(archive: zipfile.ZipFile) -> Iterator[str]:
     """Return the cells of all sheets, one row per line."""
-    texts = []
-    if "xl/sharedStrings.xml" in archive.namelist():
-        for event, tag, element in _read_xml(archive, "xl/sharedStrings.xml"):
-            if event == "end" and tag == "si":
-                texts.append("".join(element.itertext()))
-
-    files = {
-        element.get("Id"): element.get("Target") or ""
-        for event, _, element in _read_xml(archive, "xl/_rels/workbook.xml.rels")
-        if event == "end"
-    }
+    texts = _read_shared_texts(archive)
+    sheet_files = _read_sheet_files(archive)
     yield "(Dates are numbers in Excel files: the days since 1899-12-30.)"
     for event, tag, sheet in _read_xml(archive, "xl/workbook.xml"):
         if event == "end" and tag == "sheet":
             yield f"--- Sheet {sheet.get('name')} ---"
-            target = next(
-                files[value] for key, value in sheet.attrib.items() if key[-3:] == "}id"
+            link_id = next(
+                value for name, value in sheet.attrib.items() if name.endswith("}id")
             )
-            path = target.lstrip("/") if target.startswith("/") else f"xl/{target}"
-            yield from _read_sheet(archive, path, texts)
+            yield from _read_sheet(archive, sheet_files[link_id], texts)
+
+
+def _read_shared_texts(archive: zipfile.ZipFile) -> list[str]:
+    """Return the list in which Excel keeps the texts of all cells."""
+    name = "xl/sharedStrings.xml"
+    if name not in archive.namelist():
+        return []
+    return [
+        "".join(element.itertext())
+        for event, tag, element in _read_xml(archive, name)
+        if event == "end" and tag == "si"
+    ]
+
+
+def _read_sheet_files(archive: zipfile.ZipFile) -> dict[str | None, str]:
+    """Return where the sheets are stored in the archive, by the id of their link."""
+    files = {}
+    for event, _, link in _read_xml(archive, "xl/_rels/workbook.xml.rels"):
+        if event == "end":
+            target = link.get("Target") or ""
+            is_absolute = target.startswith("/")
+            path = target.lstrip("/") if is_absolute else f"xl/{target}"
+            files[link.get("Id")] = path
+    return files
 
 
 def _read_sheet(archive: zipfile.ZipFile, name: str, texts: list[str]) -> Iterator[str]:

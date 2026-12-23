@@ -10,6 +10,7 @@ from hacknplan_mcp.items import (
     ITEM_KINDS,
     create_item,
     current_fields,
+    id_of_item,
     item_label,
     item_path,
     read_item,
@@ -76,7 +77,7 @@ def delete_item(
 
 def _check_is_empty(project: Project, kind: str, item: dict) -> None:
     """Make sure that nothing else disappears together with the item."""
-    item_id = item[ITEM_KINDS[kind].id_field]
+    item_id = id_of_item(kind, item)
     if kind == "tag":  # tasks stay when they lose a tag
         return
     if kind == "milestone":
@@ -111,7 +112,7 @@ def _check_is_empty(project: Project, kind: str, item: dict) -> None:
 
 def _check_has_no_attachments(project: Project, kind: str, item: dict) -> None:
     """Stop if files would be lost. The API can't attach them again."""
-    attachments = read_attachments(project, kind, item[ITEM_KINDS[kind].id_field])
+    attachments = read_attachments(project, kind, id_of_item(kind, item))
     if attachments:
         names = ", ".join(attachment["file"]["name"] for attachment in attachments)
         raise InvalidInputError(
@@ -126,29 +127,10 @@ def _take_snapshot(project: Project, kind: str, item: dict) -> dict:
     New comments and time entries always belong to the owner of the API key and get
     today's date. So their text mentions who wrote them and when.
     """
-    item_id = item[ITEM_KINDS[kind].id_field]
-    snapshot: dict = {"deleted_item": kind}
+    item_id = id_of_item(kind, item)
+    snapshot: dict = {"deleted_item": kind}  # the first key names the undo function
     if kind == "task":
-        subtasks = read_subtasks(
-            project.api, f"{item_path(project, kind, item_id)}/subtasks"
-        )
-        snapshot["fields"] = {
-            **fields_for_copy(project, item),
-            "subTasks": [subtask["title"] for subtask in subtasks],
-        }
-        snapshot["stage_id"] = nested(item, "stage", "stageId")
-        snapshot["finished_subtasks"] = [
-            position
-            for position, subtask in enumerate(subtasks)
-            if subtask["isCompleted"]
-        ]
-        snapshot["time_entries"] = [
-            {
-                "value": entry["value"],
-                "comment": f"({author_and_date(entry)}) {entry.get('comment') or ''}",
-            }
-            for entry in read_time_entries(project, item_id)
-        ]
+        snapshot.update(_take_task_snapshot(project, item))
     elif kind == "tag":
         snapshot["fields"] = current_fields(project, kind, item)
         snapshot["tagged_tasks"] = [
@@ -165,6 +147,31 @@ def _take_snapshot(project: Project, kind: str, item: dict) -> dict:
             if not comment.get("workLog")  # these come back with the time entry
         ]
     return snapshot
+
+
+def _take_task_snapshot(project: Project, task: dict) -> dict:
+    """Collect what only tasks have: a stage, subtasks and logged time."""
+    task_id = task["workItemId"]
+    subtasks_path = f"{item_path(project, 'task', task_id)}/subtasks"
+    subtasks = read_subtasks(project.api, subtasks_path)
+    fields = fields_for_copy(project, task)
+    fields["subTasks"] = [subtask["title"] for subtask in subtasks]
+    return {
+        "fields": fields,
+        "stage_id": nested(task, "stage", "stageId"),
+        "finished_subtasks": [
+            position
+            for position, subtask in enumerate(subtasks)
+            if subtask["isCompleted"]
+        ],
+        "time_entries": [
+            {
+                "value": entry["value"],
+                "comment": f"({author_and_date(entry)}) {entry.get('comment') or ''}",
+            }
+            for entry in read_time_entries(project, task_id)
+        ],
+    }
 
 
 def _describe_contents(snapshot: dict) -> str:
@@ -198,7 +205,7 @@ class ItemRestorer:
         project = self._project
         kind = self._kind
         item = create_item(project, kind, self._snapshot["fields"])
-        path = item_path(project, kind, item[ITEM_KINDS[kind].id_field])
+        path = item_path(project, kind, id_of_item(kind, item))
 
         if self._snapshot.get("stage_id"):
             stage = {"stageId": self._snapshot["stage_id"]}
