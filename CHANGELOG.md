@@ -1,5 +1,20 @@
 # Changelog
 
+## 1.2.0 (2026-12-23)
+
+### New
+
+- **Tags.** Claude can create, rename and recolor the tags of a project, up to 25 at once. Undo works. A new tag that is already on a task isn't removed by undo, so that no task loses it unnoticed.
+- **Deleting tags** is part of the tool for deleting, so it needs `delete = yes` in `config.ini`. The tag disappears from all tasks. Undo creates it again and puts it back on them.
+- **The project overview** shows the id and the color of every tag.
+
+### Fixed
+
+- **Sorting tasks by last change** shows the task that was changed last at the top. Before, the newest task always came first, because Hack'n'Plan doesn't apply this order. The server sorts the tasks itself now.
+- **Logged time** in projects with more than 200 tasks that have time: the tasks that changed last are read first, as intended.
+
+`config.ini` doesn't need any changes: whoever may change tasks may change tags as well. Start a new chat after the update, so that Claude sees the new tool.
+
 ## 1.1.0 (2026-12-23)
 
 This version fixes everything that the first complete test with the real Hack'n'Plan has shown.

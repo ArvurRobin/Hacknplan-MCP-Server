@@ -12,7 +12,7 @@ from hacknplan_mcp.rendering import author_and_date, author_of
 from hacknplan_mcp.schema import array, integer, number, record, string
 from hacknplan_mcp.text import format_amount, format_date, join_parts, parse_date
 from hacknplan_mcp.tools.registry import tool
-from hacknplan_mcp.tools.task_filter import MAX_SEARCHED_TASKS, PLACE_INPUTS, TaskFilter
+from hacknplan_mcp.tools.task_filter import PLACE_INPUTS, TaskFilter, last_changed_first
 from hacknplan_mcp.undo import restore_value, undoes
 
 MAX_TASKS_WITH_TIME = 200  # each of them takes a request
@@ -157,12 +157,7 @@ def _describe_entry(project: Project, entry: dict) -> str:
 
 def _tasks_with_time(project: Project, places: dict) -> list[dict]:
     """Find all tasks with logged time. The ones that changed last come first."""
-    tasks = project.tasks(
-        MAX_SEARCHED_TASKS,
-        **TaskFilter(project, places).query,
-        sortField="updatedate",
-        sortMode="desc",
-    )
+    tasks = last_changed_first(project, TaskFilter(project, places).query)
     return [task for task in tasks if task.get("loggedCost")]
 
 

@@ -35,6 +35,7 @@ class FakeHackNPlan(HackNPlanApi):
         self.tasks: dict[int, dict] = {}
         self.elements: dict[int, dict] = {}
         self.subtasks: dict[int, list[dict]] = {}
+        self.tags: dict[int, dict] = {}
         self.metrics: dict = {}
         self.stubborn_moves = 0  # so many moves of subtasks end at the bottom
         self.saves_changes = True
@@ -49,7 +50,13 @@ class FakeHackNPlan(HackNPlanApi):
 
     def add_task(self, title: str, **fields) -> int:
         """Put a task into the project, as if somebody did it in the browser."""
-        values = {"categoryId": 2, "isStory": False, "parentId": None, **fields}
+        values = {
+            "categoryId": 2,
+            "isStory": False,
+            "parentId": None,
+            "tagIds": [],
+            **fields,
+        }
         task_id = self._new_id()
         self.tasks[task_id] = {"title": title, "stageId": 1, **values}
         titles = values.pop("subTasks", [])
@@ -87,12 +94,21 @@ class FakeHackNPlan(HackNPlanApi):
             "stages": _names(STAGES, "stageId"),
             "designelementtypes": _names(ELEMENT_TYPES, "designElementTypeId"),
             "importancelevels": [{"importanceLevelId": 1, "name": "Normal"}],
+            "users": [],
+            "roles": [],
+            "milestones": [],
             "boards": [{"boardId": 1, "name": "Sprint"}],
             "boards/1": {"boardId": 1, "name": "Sprint"},
             "boards/1/metrics": self.metrics,
         }
         if method == "GET" and path in lists:
             return 200, lists[path]
+        match = re.fullmatch(r"tags(?:/(\d+))?", path)
+        if match:
+            return self._answer_tags(method, match.group(1), body)
+        match = re.fullmatch(r"workitems/(\d+)/tags(?:/(\d+))?", path)
+        if match:
+            return self._answer_task_tags(method, *match.groups(), body)
         match = re.fullmatch(r"workitems/(\d+)/subtasks(?:/(\d+))?", path)
         if match:
             return self._answer_subtasks(method, *match.groups(), body)
@@ -104,6 +120,39 @@ class FakeHackNPlan(HackNPlanApi):
         if kind == "workitems":
             return self._answer_tasks(method, item_id, query, body)
         return self._answer_elements(method, item_id, body)
+
+    def _answer_tags(self, method, tag_id, body) -> tuple:
+        """There is no request for a single tag."""
+        if tag_id is None and method == "GET":
+            return 200, [{"tagId": key, **tag} for key, tag in self.tags.items()]
+        if tag_id is None:
+            new_id = self._new_id()
+            self.tags[new_id] = {"color": None, "icon": None, **body}
+            return 201, {"tagId": new_id, **self.tags[new_id]}
+        assert method != "GET", "The real API doesn't know this request"
+        tag_id = int(tag_id)
+        if tag_id not in self.tags:
+            return 404, None
+        if method == "DELETE":
+            del self.tags[tag_id]
+            for task in self.tasks.values():
+                task["tagIds"] = [key for key in task["tagIds"] if key != tag_id]
+        elif method == "PUT":
+            self.tags[tag_id] = {"color": None, "icon": None, **body}
+        else:
+            self.tags[tag_id].update(body)
+        return 200, None
+
+    def _answer_task_tags(self, method, task_id, tag_id, body) -> tuple:
+        """Put a tag on a task or take it off."""
+        if int(task_id) not in self.tasks:
+            return 404, None
+        tag_ids = self.tasks[int(task_id)]["tagIds"]
+        if method == "POST":
+            tag_ids.append(body)
+        else:
+            tag_ids.remove(int(tag_id))
+        return 200, None
 
     def _answer_subtasks(self, method, task_id, subtask_id, body) -> tuple:
         """New subtasks are at the bottom. A deleted id is used again."""
@@ -132,11 +181,17 @@ class FakeHackNPlan(HackNPlanApi):
         """Stories need a category, and converting one doesn't change it."""
         if task_id is None and method == "GET":
             story = int(query.get("parentStoryId", 0))
-            return 200, [
+            tasks = [
                 self._show_task(key)
                 for key, task in self.tasks.items()
                 if not story or task["parentId"] == story
             ]
+            # Sorting by the last change sorts by the number instead
+            tasks.sort(
+                key=lambda task: task["workItemId"],
+                reverse=query.get("sortMode") == "desc",
+            )
+            return 200, tasks[int(query.get("offset", 0)) :]
         if task_id is None:
             return 200, self._show_task(self.add_task(**body))
         task_id = int(task_id)
@@ -179,7 +234,9 @@ class FakeHackNPlan(HackNPlanApi):
 
     def _show_task(self, task_id: int) -> dict:
         task = _with_links(self.tasks[task_id])
-        return {**task, "workItemId": task_id, "parentStoryId": task["parentId"]}
+        tags = [{"tagId": key, **self.tags[key]} for key in task["tagIds"]]
+        parent_id = task["parentId"]
+        return {**task, "workItemId": task_id, "parentStoryId": parent_id, "tags": tags}
 
     def _show_element(self, element_id: int) -> dict:
         element = _with_links(self.elements[element_id])

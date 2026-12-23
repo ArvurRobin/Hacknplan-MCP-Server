@@ -1,4 +1,4 @@
-"""Reads and changes tasks, boards, milestones and design elements."""
+"""Reads and changes tasks, boards, milestones, design elements and tags."""
 
 from __future__ import annotations
 
@@ -39,6 +39,7 @@ ITEM_KINDS = {
         "name",
         deletion_body={"deleteWorkItems": False},
     ),
+    "tag": ItemKind("tasks", "tags", "tagId", "name"),
 }
 
 FIELD_LABELS = {
@@ -58,6 +59,7 @@ FIELD_LABELS = {
     "designElementId": "design element",
     "parentId": "parent",
     "isStory": "user story",
+    "color": "color",
 }
 
 # Fields that contain an id, and the list in which its name can be found
@@ -80,12 +82,23 @@ def item_path(project: Project, kind: str, item_id: int | None = None) -> str:
 
 def read_item(project: Project, kind: str, item_id: int) -> dict:
     """Read one item."""
+    if kind == "tag":
+        return _read_tag(project, item_id)
     try:
         return project.api.get(item_path(project, kind, item_id))
     except NotFoundError:
         raise NotFoundError(
             f"There is no {kind} #{item_id} in {project.name}."
         ) from None
+
+
+def _read_tag(project: Project, tag_id: int) -> dict:
+    """Read one tag. Hack'n'Plan only hands out the whole list."""
+    project.forget("tag")
+    for tag in project.entries("tag"):
+        if tag["tagId"] == tag_id:
+            return tag
+    raise NotFoundError(f"There is no tag #{tag_id} in {project.name}.")
 
 
 def create_item(project: Project, kind: str, fields: dict) -> dict:
@@ -135,6 +148,9 @@ def current_fields(project: Project, kind: str, item: dict) -> dict:
             "startDate": item.get("startDate"),
             "dueDate": item.get("dueDate"),
         }
+    if kind == "tag":
+        names = ("name", "color", "icon", "displayIconOnly")
+        return {name: item.get(name) for name in names}
     fields = {
         "name": item.get("name"),
         "generalInfo": item.get("generalInfo"),
@@ -225,6 +241,8 @@ def is_same_value(field: str, first, second) -> bool:
     """Compare two values of a field. No text and an empty text are the same."""
     if field.endswith("Date"):
         return format_date(first) == format_date(second)
+    if field == "color":
+        return (first or "").lower() == (second or "").lower()
     return (first or None) == (second or None)
 
 

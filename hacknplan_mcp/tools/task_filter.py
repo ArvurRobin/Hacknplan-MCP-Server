@@ -8,6 +8,7 @@ from hacknplan_mcp.schema import integer, string
 from hacknplan_mcp.text import format_date, parse_date
 
 MAX_SEARCHED_TASKS = 2000
+MAX_TASKS_WITH_TAG = 10_000
 
 # Where tasks can be. Several tools use these filters.
 PLACE_INPUTS = {
@@ -78,6 +79,30 @@ class TaskFilter:
             return True
         updated = task.get("updateDate") or task.get("creationDate")
         return format_date(updated) >= self._updated_since
+
+
+def last_changed_first(project: Project, query: dict) -> list[dict]:
+    """Return tasks in the order of their last change.
+
+    Hack'n'Plan accepts this order, but answers with the newest task first, even if an
+    older one was changed later. So the tasks are sorted here.
+    """
+    tasks = project.tasks(MAX_SEARCHED_TASKS, **query, sortField="id", sortMode="desc")
+    return sorted(tasks, key=_last_change, reverse=True)
+
+
+def tasks_with_tag(project: Project, tag_id: int) -> list[dict]:
+    """Return all tasks that have a tag. Hack'n'Plan can't search for it."""
+    return [
+        task
+        for task in project.tasks(MAX_TASKS_WITH_TAG)
+        if any(tag["tagId"] == tag_id for tag in task.get("tags") or [])
+    ]
+
+
+def _last_change(task: dict) -> str:
+    """Return when a task was changed or created, as a text that can be compared."""
+    return (task.get("updateDate") or task.get("creationDate") or "").rstrip("Z")
 
 
 def _build_query(project: Project, filters: dict) -> dict:
