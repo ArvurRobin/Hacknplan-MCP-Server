@@ -40,7 +40,7 @@ id $NAME >/dev/null 2>&1 ||
 
 install -d -m 755 $FOLDER
 if [ "$PWD" != $FOLDER ]; then
-    install -m 644 server.py install.sh README.md $FOLDER/
+    install -m 644 server.py install.sh README.md CHANGELOG.md $FOLDER/
     rm -rf $FOLDER/hacknplan_mcp $FOLDER/__pycache__   # leave nothing of an older version
     cp -r hacknplan_mcp $FOLDER/
     chown -R root:root $FOLDER/hacknplan_mcp

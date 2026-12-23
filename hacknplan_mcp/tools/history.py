@@ -5,7 +5,7 @@ from __future__ import annotations
 import time
 
 from hacknplan_mcp.context import Context
-from hacknplan_mcp.errors import InvalidInputError
+from hacknplan_mcp.errors import InvalidInputError, NotFoundError
 from hacknplan_mcp.items import ITEM_KINDS
 from hacknplan_mcp.project import Project
 from hacknplan_mcp.schema import integer
@@ -15,6 +15,7 @@ from hacknplan_mcp.undo_log import RecordedChange
 
 SHOWN_STEPS = 5
 ONE_DAY = 24 * 60 * 60
+MAX_CONTENTS = 200
 
 
 @tool(
@@ -72,6 +73,7 @@ def undo_change(context: Context, change: int | None = None) -> str:
         )
     if new_items and not reason_to_keep:
         _check_nothing_happened_since(changes, chosen, new_items)
+        _check_nothing_was_added(project, new_items)
 
     results = []
     try:
@@ -162,3 +164,43 @@ def _check_nothing_happened_since(
                 f"Change {change.number} changed the same item later. "
                 "Take that one back first."
             )
+
+
+def _check_nothing_was_added(project: Project, new_items: list[dict]) -> None:
+    """Protect what others have put into a new story or design element since then.
+
+    Hack'n'Plan deletes stories and design elements together with their contents. New
+    boards and milestones are harmless: their contents only lose their place.
+    """
+    items = {entry["item"] for entry in new_items}
+    project.forget("design element")
+    for entry in new_items:
+        kind, _, item_id = entry["item"].rpartition(" ")
+        added = [
+            f"{name} (#{content_id})"
+            for content_id, name in _contents(project, kind, int(item_id))
+            if f"{kind} {content_id}" not in items
+        ]
+        if added:
+            raise InvalidInputError(
+                f"{kind.capitalize()} #{item_id} contains something that was added "
+                f"later and would be deleted as well: {', '.join(added)}. Move it "
+                "somewhere else first."
+            )
+
+
+def _contents(project: Project, kind: str, item_id: int) -> list[tuple[int, str]]:
+    """Return id and name of everything that would be deleted together with an item."""
+    if kind == "design element":
+        return [
+            (element.id, element.name)
+            for element in project.design_elements()
+            if element.parent_id == item_id
+        ]
+    if kind == "task":
+        try:
+            tasks = list(project.tasks(MAX_CONTENTS, parentStoryId=item_id))
+        except NotFoundError:  # somebody has deleted the story already
+            return []
+        return [(task["workItemId"], task["title"]) for task in tasks]
+    return []

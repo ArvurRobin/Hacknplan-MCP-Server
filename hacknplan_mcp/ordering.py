@@ -4,6 +4,9 @@ Every entry has an index, but the API reference doesn't say how Hack'n'Plan coun
 what happens to the other entries when one of them is moved. So the first attempt
 assumes that the others make room, which takes the fewest requests. If the result turns
 out to be wrong, every entry gets an index of its own.
+
+That is enough for cards, but not for subtasks that were never moved before. They end up
+in some other order. Starting again from there works, usually in the second round.
 """
 
 from __future__ import annotations
@@ -14,6 +17,8 @@ from collections.abc import Callable
 from hacknplan_mcp.errors import ApiError
 
 Position = namedtuple("Position", "entry_id index")
+
+MAX_ROUNDS = 6  # tests with the real Hack'n'Plan took up to four
 
 
 def complete_order(wanted: list[int], current: list[int]) -> list[int]:
@@ -33,14 +38,19 @@ def apply_order(
     entry and its new index.
     """
     positions = read_positions()
-    if is_in_order(positions, new_order):
-        return
-    _move_one_by_one(positions, move, new_order)
-    if is_in_order(read_positions(), new_order):
-        return
-    _number_all(positions, move, new_order)
-    if not is_in_order(read_positions(), new_order):
-        raise ApiError("Hack'n'Plan didn't accept the new order.")
+    for _ in range(MAX_ROUNDS):
+        if is_in_order(positions, new_order):
+            return
+        _move_one_by_one(positions, move, new_order)
+        if is_in_order(read_positions(), new_order):
+            return
+        _number_all(positions, move, new_order)
+        positions = read_positions()
+    if not is_in_order(positions, new_order):
+        raise ApiError(
+            "Hack'n'Plan didn't accept the new order. The entries may be in a "
+            "different order than before, so check them."
+        )
 
 
 def is_in_order(positions: list[Position], order: list[int]) -> bool:

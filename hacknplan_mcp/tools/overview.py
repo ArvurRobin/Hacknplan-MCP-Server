@@ -79,7 +79,7 @@ def get_progress(
     metrics = project.api.get(f"{path}/metrics")
     lines.append(_describe_metrics(project, metrics))
     for category in metrics.get("categories") or []:
-        if category.get("totalWorkItems"):
+        if _count_tasks(category):
             name = nested(category, "category", "name") or "Stories"
             lines.append(f"- {name}: {_describe_metrics(project, category)}")
     return "\n".join(line for line in lines if line)
@@ -150,10 +150,10 @@ def _describe_containers(project: Project, kind: str) -> list[str]:
 
 def _describe_metrics(project: Project, metrics: dict) -> str:
     """Describe the progress in one line."""
-    total = metrics.get("totalWorkItems") or 0
+    total = _count_tasks(metrics)
     closed = metrics.get("closedWorkItems") or 0
     percentage = f" ({100 * closed // total}%)" if total else ""
-    estimated = format_amount(metrics.get("estimatedCost"))
+    estimated = format_amount(_estimated_cost(metrics))
     logged = format_amount(metrics.get("loggedCost"))
     remaining = format_amount(metrics.get("remainingCost"))
     unit = project.unit
@@ -161,3 +161,24 @@ def _describe_metrics(project: Project, metrics: dict) -> str:
         f"{closed} of {total} tasks done{percentage} | estimated {estimated} {unit}, "
         f"logged {logged} {unit}, remaining {remaining} {unit}"
     )
+
+
+def _count_tasks(metrics: dict) -> int:
+    """Return how many tasks there are now.
+
+    Once a board or milestone has started, Hack'n'Plan's own total only counts what was
+    planned at the start. Open and closed tasks are always up to date.
+    """
+    if metrics.get("openWorkItems") is None:
+        return metrics.get("totalWorkItems") or 0
+    return metrics["openWorkItems"] + (metrics.get("closedWorkItems") or 0)
+
+
+def _estimated_cost(metrics: dict) -> float:
+    """Return the estimate of all tasks, including those that were added later."""
+    estimated = metrics.get("estimatedCost") or 0
+    planned_tasks = metrics.get("totalWorkItems") or 0
+    later_tasks = metrics.get("totalWorkItemsVariation") or 0
+    if planned_tasks + later_tasks == _count_tasks(metrics):
+        estimated += metrics.get("estimatedCostVariation") or 0
+    return estimated

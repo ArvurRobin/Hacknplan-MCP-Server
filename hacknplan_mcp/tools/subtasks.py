@@ -6,7 +6,7 @@ from collections import namedtuple
 
 from hacknplan_mcp.api_client import HackNPlanApi
 from hacknplan_mcp.changes import ChangeSet
-from hacknplan_mcp.errors import InvalidInputError
+from hacknplan_mcp.errors import ApiError, InvalidInputError
 from hacknplan_mcp.items import item_label, item_path
 from hacknplan_mcp.matching import find_match
 from hacknplan_mcp.ordering import Position, apply_order, complete_order, is_in_order
@@ -213,8 +213,17 @@ def _order_subtasks(api: HackNPlanApi, path: str, new_order: list[int]) -> None:
 
 
 def _create_subtask(api: HackNPlanApi, path: str, title: str) -> dict:
-    """Create a subtask. The answer has all of them, the new one has the highest id."""
-    return max(api.post(path, title), key=lambda subtask: subtask["subTaskId"])
+    """Create a subtask at the end of the list and return it.
+
+    The answer of Hack'n'Plan looks different from what the API reference says, so the
+    new subtask is the one that wasn't in the list before.
+    """
+    old_ids = {subtask["subTaskId"] for subtask in api.get_list(path)}
+    api.post(path, title)
+    for subtask in api.get_list(path):
+        if subtask["subTaskId"] not in old_ids:
+            return subtask
+    raise ApiError(f"Hack'n'Plan didn't create the subtask '{title}'.")
 
 
 @undoes("subtask")

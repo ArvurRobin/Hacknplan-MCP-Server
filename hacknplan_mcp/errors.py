@@ -17,6 +17,10 @@ class ApiError(UserFacingError):
     """Hack'n'Plan refused a request or couldn't be reached."""
 
 
+class ServerError(ApiError):
+    """Hack'n'Plan had a problem of its own. The request may have worked anyway."""
+
+
 class NotFoundError(ApiError):
     """The requested item doesn't exist, or doesn't exist any more."""
 

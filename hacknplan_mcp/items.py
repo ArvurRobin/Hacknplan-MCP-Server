@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from collections import namedtuple
 
-from hacknplan_mcp.errors import NotFoundError
+from hacknplan_mcp.errors import NotFoundError, ServerError
 from hacknplan_mcp.text import format_amount, format_date, nested
 
 # Only for type checkers. Importing 'typing' would cost memory at every start.
@@ -162,6 +162,24 @@ def find_differences(
 
 def write_fields(project: Project, kind: str, item_id: int, new: dict) -> None:
     """Change fields of an item."""
+    if kind == "task" and new.get("isStory") is False and len(new) > 1:
+        # While a story becomes a task, Hack'n'Plan ignores the category. So the
+        # conversion comes first, and everything else follows in a second request
+        write_fields(project, kind, item_id, {"isStory": False})
+        new = {field: value for field, value in new.items() if field != "isStory"}
+    try:
+        _send_fields(project, kind, item_id, new)
+    except ServerError:
+        # Hack'n'Plan answers with error 500 whenever a design element without a
+        # description is changed, but it saves the change
+        if not _is_saved(project, kind, item_id, new):
+            raise
+    finally:
+        project.forget(kind)
+
+
+def _send_fields(project: Project, kind: str, item_id: int, new: dict) -> None:
+    """Send the new values of an item to Hack'n'Plan."""
     path = item_path(project, kind, item_id)
     if None in new.values():
         # A field can only be emptied by sending the complete item. It's read once more,
@@ -170,7 +188,16 @@ def write_fields(project: Project, kind: str, item_id: int, new: dict) -> None:
         project.api.put(path, _complete_item(current_fields(project, kind, item), new))
     else:
         project.api.patch(path, new)
+
+
+def _is_saved(project: Project, kind: str, item_id: int, new: dict) -> bool:
+    """Read an item again and return whether it has the new values."""
     project.forget(kind)
+    item = read_item(project, kind, item_id)
+    current = current_fields(project, kind, item)
+    return all(
+        is_same_value(field, current.get(field), value) for field, value in new.items()
+    )
 
 
 def set_closed(project: Project, kind: str, item: dict, should_be_closed: bool) -> None:
