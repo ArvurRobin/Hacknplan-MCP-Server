@@ -17,6 +17,7 @@ from __future__ import annotations
 import json
 import os
 import time
+from collections.abc import Iterator
 
 from hacknplan_mcp.errors import UserFacingError
 from hacknplan_mcp.settings import BASE_FOLDER
@@ -56,29 +57,24 @@ class UndoLog:
         self._remembered_changes = remembered_changes
         self._newest_number: int | None = None
 
-    def read_changes(self) -> dict[int, RecordedChange]:
-        """Return all changes by their number, the oldest one first."""
+    def read_changes(self) -> list[RecordedChange]:
+        """Return all changes, the oldest one first."""
         changes: dict[int, RecordedChange] = {}
-        try:
-            with open(self._path, encoding="utf-8") as log_file:
-                for row in log_file:
-                    line = _parse_line(row)
-                    if line is None:
-                        continue
-                    number = line["n"]
-                    if number not in changes:
-                        changes[number] = RecordedChange(number)
-                    changes[number].add_line(line)
-        except FileNotFoundError:
-            pass  # nothing was changed yet
-        return {number: change for number, change in changes.items() if change.entries}
+        for line in self._read_lines():
+            number = line["n"]
+            if number not in changes:
+                changes[number] = RecordedChange(number)
+            changes[number].add_line(line)
+        return [
+            changes[number] for number in sorted(changes) if changes[number].entries
+        ]
 
     def prepare(self) -> None:
         """Make sure that the log can be written, before anything is changed."""
         try:
             os.makedirs(DATA_FOLDER, mode=0o700, exist_ok=True)
             if self._newest_number is None:
-                numbers = sorted(self.read_changes())
+                numbers = sorted({line["n"] for line in self._read_lines()})
                 self._newest_number = numbers[-1] if numbers else 0
                 if len(numbers) > self._remembered_changes + SPARE_CHANGES:
                     self._keep_only(set(numbers[-self._remembered_changes :]))
@@ -111,6 +107,14 @@ class UndoLog:
     def mark_undone(self, number: int) -> None:
         """Remember that a change was taken back."""
         self._write({"n": number, "undone": True})
+
+    def _read_lines(self) -> Iterator[dict]:
+        """Read the log line by line, without the damaged ones."""
+        try:
+            with open(self._path, encoding="utf-8") as log_file:
+                yield from filter(None, map(_parse_line, log_file))
+        except FileNotFoundError:
+            pass  # nothing was changed yet
 
     def _write(self, line: dict) -> None:
         """Add one line to the file."""

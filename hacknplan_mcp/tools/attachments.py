@@ -12,15 +12,15 @@ from hacknplan_mcp.project import Project
 from hacknplan_mcp.rendering import author_and_date
 from hacknplan_mcp.schema import integer, string
 from hacknplan_mcp.text import format_size, join_parts
-from hacknplan_mcp.tools.registry import tool
-from hacknplan_mcp.tools.targets import TARGET_INPUTS, find_target
+from hacknplan_mcp.tools.inputs import TARGET_INPUTS, find_target
+from hacknplan_mcp.tools.registry import Tool
 
 MAX_ATTACHMENTS = 200
 MAX_FILE_SIZE = 25 * 1024 * 1024
 MAX_TEXT_LENGTH = 50_000  # characters per call
 
 
-@tool(
+@Tool(
     title="Open an attachment",
     areas=("attachments",),
     inputs={

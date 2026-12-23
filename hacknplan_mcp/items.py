@@ -5,12 +5,8 @@ from __future__ import annotations
 from collections import namedtuple
 
 from hacknplan_mcp.errors import NotFoundError, ServerError
+from hacknplan_mcp.project import Project
 from hacknplan_mcp.text import format_amount, format_date, nested
-
-# Only for type checkers. Importing 'typing' would cost memory at every start.
-TYPE_CHECKING = False
-if TYPE_CHECKING:
-    from hacknplan_mcp.project import Project
 
 # 'closing_body' and 'deletion_body' tell Hack'n'Plan to leave everything alone that is
 # inside of the item. This server only closes and deletes items that are empty anyway.
@@ -40,6 +36,16 @@ ITEM_KINDS = {
         deletion_body={"deleteWorkItems": False},
     ),
     "tag": ItemKind("tasks", "tags", "tagId", "name"),
+}
+
+# Fields with the same name in an answer and in a change (see current_fields)
+DATES = ("startDate", "dueDate")
+PLAIN_FIELDS = {
+    "task": ("title", "description", "boardIndex", "designElementIndex", *DATES),
+    "board": ("name", "description", "generalInfo", "milestoneId", *DATES),
+    "milestone": ("name", "generalInfo", *DATES),
+    "design element": ("name", "description", "index", *DATES),
+    "tag": ("name", "color", "icon", "displayIconOnly"),
 }
 
 FIELD_LABELS = {
@@ -87,23 +93,18 @@ def item_path(project: Project, kind: str, item_id: int | None = None) -> str:
 
 def read_item(project: Project, kind: str, item_id: int) -> dict:
     """Read one item."""
-    if kind == "tag":
-        return _read_tag(project, item_id)
+    if kind == "tag":  # Hack'n'Plan only hands out the whole list
+        project.forget("tag")
+        for tag in project.entries("tag"):
+            if tag["tagId"] == item_id:
+                return tag
+        raise NotFoundError(f"There is no tag #{item_id} in {project.name}.")
     try:
         return project.api.get(item_path(project, kind, item_id))
     except NotFoundError:
         raise NotFoundError(
             f"There is no {kind} #{item_id} in {project.name}."
         ) from None
-
-
-def _read_tag(project: Project, tag_id: int) -> dict:
-    """Read one tag. Hack'n'Plan only hands out the whole list."""
-    project.forget("tag")
-    for tag in project.entries("tag"):
-        if tag["tagId"] == tag_id:
-            return tag
-    raise NotFoundError(f"There is no tag #{tag_id} in {project.name}.")
 
 
 def create_item(project: Project, kind: str, fields: dict) -> dict:
@@ -125,60 +126,22 @@ def current_fields(project: Project, kind: str, item: dict) -> dict:
 
     Hack'n'Plan answers with complete objects, but expects ids when something changes.
     """
+    fields = {field: item.get(field) for field in PLAIN_FIELDS[kind]}
     if kind == "task":
-        return _task_fields(item)
-    if kind == "design element":
-        return _design_element_fields(project, item)
-    if kind == "tag":
-        return {
-            "name": item.get("name"),
-            "color": item.get("color"),
-            "icon": item.get("icon"),
-            "displayIconOnly": item.get("displayIconOnly"),
-        }
-    fields = {
-        "name": item.get("name"),
-        "generalInfo": item.get("generalInfo"),
-        "startDate": item.get("startDate"),
-        "dueDate": item.get("dueDate"),
-    }
-    if kind == "board":
-        fields["description"] = item.get("description")
-        fields["milestoneId"] = item.get("milestoneId")
+        fields.update(
+            isStory=bool(item.get("isStory")),
+            parentId=item.get("parentStoryId"),
+            estimatedCost=item.get("estimatedCost") or 0,
+            categoryId=nested(item, "category", "categoryId"),
+            importanceLevelId=nested(item, "importanceLevel", "importanceLevelId"),
+            boardId=nested(item, "board", "boardId"),
+            designElementId=nested(item, "designElement", "designElementId"),
+            stageId=nested(item, "stage", "stageId"),
+        )
+    elif kind == "design element":
+        fields["designElementTypeId"] = nested(item, "type", "designElementTypeId")
+        fields["parentId"] = project.design_element(item["designElementId"]).parent_id
     return fields
-
-
-def _task_fields(task: dict) -> dict:
-    """Return the fields of a task or user story that can be changed."""
-    return {
-        "title": task.get("title"),
-        "description": task.get("description"),
-        "isStory": bool(task.get("isStory")),
-        "parentId": task.get("parentStoryId"),
-        "categoryId": nested(task, "category", "categoryId"),
-        "estimatedCost": task.get("estimatedCost") or 0,
-        "importanceLevelId": nested(task, "importanceLevel", "importanceLevelId"),
-        "boardId": nested(task, "board", "boardId"),
-        "boardIndex": task.get("boardIndex"),
-        "designElementId": nested(task, "designElement", "designElementId"),
-        "designElementIndex": task.get("designElementIndex"),
-        "stageId": nested(task, "stage", "stageId"),
-        "startDate": task.get("startDate"),
-        "dueDate": task.get("dueDate"),
-    }
-
-
-def _design_element_fields(project: Project, item: dict) -> dict:
-    """Return the fields of a design element that can be changed."""
-    return {
-        "designElementTypeId": nested(item, "type", "designElementTypeId"),
-        "name": item.get("name"),
-        "description": item.get("description"),
-        "parentId": project.design_element(item["designElementId"]).parent_id,
-        "index": item.get("index"),
-        "startDate": item.get("startDate"),
-        "dueDate": item.get("dueDate"),
-    }
 
 
 def find_differences(

@@ -8,8 +8,8 @@ from hacknplan_mcp.items import ITEM_KINDS, id_of_item, item_label, item_path
 from hacknplan_mcp.project import Project
 from hacknplan_mcp.rendering import author_and_date, author_of
 from hacknplan_mcp.schema import integer, string
-from hacknplan_mcp.tools.registry import tool
-from hacknplan_mcp.tools.targets import TARGET_INPUTS, find_target
+from hacknplan_mcp.tools.inputs import TARGET_INPUTS, find_target
+from hacknplan_mcp.tools.registry import Tool
 from hacknplan_mcp.undo import restore_value, undoes
 
 MAX_COMMENT_LENGTH = 5000
@@ -17,7 +17,7 @@ MAX_COMMENTS = 500
 SHOWN_COMMENTS = 30
 
 
-@tool(
+@Tool(
     title="Write or edit a comment",
     access="write",
     areas=("tasks", "design_model"),
@@ -43,7 +43,7 @@ def save_comment(
     project.settings.require_write(ITEM_KINDS[kind].area)
     label = item_label(kind, item)
     if comment is None:
-        with project.start_change() as change:
+        with ChangeSet(project) as change:
             comment_id = add_comment(change, kind, item, text)
         return change.report(f"Added comment {comment_id} to {label}")
 
@@ -52,16 +52,12 @@ def save_comment(
     old_text = _own_comment(project, kind, item, comment)["text"]
     if old_text == text:
         return f"Comment {comment} already has this text."
-    with project.start_change() as change:
-        change.send(
-            "PUT",
-            path,
-            text,
-            item=f"{kind} {item_id}",
-            text=f"Changed comment {comment} on {label}",
-            undo_step={"comment": path, "old": old_text, "new": text},
-        )
-    return change.report(f"Changed comment {comment} on {label}")
+    with ChangeSet(project) as change:
+        project.api.put(path, text)
+        note = f"Changed comment {comment} on {label}"
+        undo_step = {"comment": path, "old": old_text, "new": text}
+        change.record(f"{kind} {item_id}", note, undo_step)
+    return change.report(note)
 
 
 def add_comment(change: ChangeSet, kind: str, item: dict, text: str) -> int:

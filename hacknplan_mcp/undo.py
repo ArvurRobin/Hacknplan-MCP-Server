@@ -19,11 +19,7 @@ from hacknplan_mcp.items import (
     read_item,
     write_fields,
 )
-
-# Only for type checkers. Importing 'typing' would cost memory at every start.
-TYPE_CHECKING = False
-if TYPE_CHECKING:
-    from hacknplan_mcp.project import Project
+from hacknplan_mcp.project import Project
 
 _UNDO_FUNCTIONS: dict[str, Callable] = {}
 
@@ -71,16 +67,14 @@ def _restore_fields(project: Project, step: dict, _text: str) -> str:
     kind = step["set"]
     item = read_item(project, kind, step["id"])
     current = current_fields(project, kind, item)
-    unchanged_fields = [
-        field
-        for field, value in step["new"].items()
-        if is_same_value(field, current.get(field), value)
-    ]
-    changed_labels = [
-        FIELD_LABELS[field] for field in step["new"] if field not in unchanged_fields
-    ]
+    old_values = {}
+    changed_since = []
+    for field, value in step["new"].items():
+        if is_same_value(field, current.get(field), value):
+            old_values[field] = step["old"].get(field)
+        else:
+            changed_since.append(FIELD_LABELS[field])
 
-    old_values = {field: step["old"].get(field) for field in unchanged_fields}
     _, restored = find_differences(project, kind, item, old_values)
     notes = [
         describe_field(project, kind, field, value) for field, value in restored.items()
@@ -91,8 +85,8 @@ def _restore_fields(project: Project, step: dict, _text: str) -> str:
     result = (
         f"{label[0].upper()}{label[1:]}: {', '.join(notes) or 'nothing to restore'}"
     )
-    if changed_labels:
+    if changed_since:
         result += (
-            f". Left alone because it was changed since: {', '.join(changed_labels)}"
+            f". Left alone because it was changed since: {', '.join(changed_since)}"
         )
     return result

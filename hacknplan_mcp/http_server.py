@@ -9,38 +9,28 @@ quiet minutes the program ends, and systemd waits for the next connection.
 
 from __future__ import annotations
 
-import hmac
-import http.client
 import json
 import os
 import re
 import socket
-import urllib.parse
-from collections import namedtuple
-from io import BufferedReader
 
-from hacknplan_mcp.application import Application
-from hacknplan_mcp.log import log, log_exception
+from hacknplan_mcp.application import Application, log, log_exception
+from hacknplan_mcp.http_messages import HttpError, read_body, read_head, send_message
 from hacknplan_mcp.protocol import PARSE_ERROR, Reply, failure, handle_message
 from hacknplan_mcp.settings import DEFAULT_PORT
 
+try:  # the function behind hmac.compare_digest, which would load 2 MB of OpenSSL
+    from _operator import _compare_digest as compare_digest
+except ImportError:
+    from hmac import compare_digest
+
 ENDPOINT = "/mcp"
-MAX_LINE_LENGTH = 8192
 MAX_REQUEST_SIZE = 1024 * 1024
 REQUEST_TIMEOUT = 20  # seconds
 SYSTEMD_SOCKET = 3  # systemd always hands over the open port under this number
-ALLOWED_WEBSITES = re.compile(r"(^|\.)(claude\.ai|claude\.com|localhost|127\.0\.0\.1)$")
-
-Request = namedtuple("Request", "method path headers body")
-
-
-class BadRequestError(Exception):
-    """The request isn't valid HTTP, or it's too large."""
-
-    def __init__(self, status: int) -> None:
-        """Remember the HTTP status for the answer."""
-        super().__init__(status)
-        self.status = status
+ALLOWED_WEBSITES = (
+    r"\w+://([^/]+\.)?(claude\.ai|claude\.com|localhost|127\.0\.0\.1)(:\d+)?"
+)
 
 
 def serve(application: Application) -> None:
@@ -80,9 +70,11 @@ def _handle_connection(application: Application, connection: socket.socket) -> N
     connection.settimeout(REQUEST_TIMEOUT)
     with connection.makefile("rb") as stream:
         try:
-            request = _read_request(stream)
-        except BadRequestError as error:
-            _send_reply(connection, Reply(error.status, None))
+            first_line, headers = read_head(stream)
+            body = read_body(stream, headers, MAX_REQUEST_SIZE)
+            method, path, _ = first_line
+        except (HttpError, ValueError) as error:
+            _send_reply(connection, Reply(getattr(error, "status", 400), None))
             # The other side only sees the answer after it has sent everything
             connection.shutdown(socket.SHUT_WR)
             connection.settimeout(2)
@@ -91,109 +83,63 @@ def _handle_connection(application: Application, connection: socket.socket) -> N
 
     try:
         application.refresh()
-        reply = _answer(application, request)
+        reply = _refuse(application, method, path, headers)
+        reply = reply or _answer(application, headers, body)
     except Exception:  # a mistake in this program must not stop it
         log_exception()
         reply = Reply(500, None)
     _send_reply(connection, reply)
 
 
-def _read_request(stream: BufferedReader) -> Request:
-    """Read a request from the connection."""
-    line = stream.readline(MAX_LINE_LENGTH + 1)
-    words = line.split()
-    if len(line) > MAX_LINE_LENGTH or len(words) != 3:
-        raise BadRequestError(400)
+def _answer(application: Application, headers: dict[str, str], body: bytes) -> Reply:
+    """Pass a message on to the part that understands it."""
     try:
-        headers = http.client.parse_headers(stream)
-        body = _read_body(stream, headers)
-    except (ValueError, http.client.HTTPException):
-        raise BadRequestError(400) from None
-    method, path = words[0].decode("latin-1"), words[1].decode("latin-1")
-    return Request(method, path, headers, body)
-
-
-def _read_body(stream: BufferedReader, headers: http.client.HTTPMessage) -> bytes:
-    """Read the content of a request."""
-    if "chunked" in (headers.get("Transfer-Encoding") or "").lower():
-        return _read_chunks(stream)
-    size = int(headers.get("Content-Length") or 0)
-    if not 0 <= size <= MAX_REQUEST_SIZE:
-        raise BadRequestError(413)
-    body = stream.read(size)
-    if len(body) < size:
-        raise BadRequestError(400)
-    return body
-
-
-def _read_chunks(stream: BufferedReader) -> bytes:
-    """Read a content that arrives in pieces. Each piece starts with its size."""
-    body = b""
-    while True:
-        size = int(stream.readline(100).split(b";")[0], 16)
-        if size == 0:
-            return body
-        if size < 0 or len(body) + size > MAX_REQUEST_SIZE:
-            raise BadRequestError(413)
-        body += stream.read(size)
-        stream.readline(3)  # the line break after each piece
-
-
-def _answer(application: Application, request: Request) -> Reply:
-    """Pass a message on, if the sender may get in."""
-    refusal = _refuse(application, request)
-    if refusal:
-        return refusal
-    try:
-        data = json.loads(request.body)
+        data = json.loads(body)
     except (ValueError, RecursionError):
         return Reply(400, failure(None, PARSE_ERROR, "This is not valid JSON."))
-    return handle_message(application, request.headers, data)
+    return handle_message(application, headers, data)
 
 
-def _refuse(application: Application, request: Request) -> Reply | None:
+def _refuse(
+    application: Application, method: str, path: str, headers: dict[str, str]
+) -> Reply | None:
     """Return the answer for everybody who isn't Claude, or None if it is Claude."""
-    if request.path.split("?")[0].rstrip("/") != ENDPOINT:
+    if path.split("?")[0].rstrip("/") != ENDPOINT:
         return Reply(404, None)
     if application.settings is None:
         text = "config.ini needs attention. On the server, run: python3 server.py check"
         return Reply(503, {"error": text})
-    if not _has_secret_key(request, application.settings.secret_key):
+    if not _has_secret_key(headers, application.settings.secret_key):
         return Reply(401, {"error": "Wrong or missing key."})
     # Only browsers send an origin. This stops other websites from using the server
-    website = urllib.parse.urlsplit(request.headers.get("Origin") or "").hostname
-    if website and not ALLOWED_WEBSITES.search(website):
+    origin = headers.get("origin", "")
+    if "://" in origin and not re.fullmatch(ALLOWED_WEBSITES, origin):
         return Reply(403, {"error": "This website may not use the server."})
-    if request.method != "POST":
+    if method != "POST":
         return Reply(405, None)
     return None
 
 
-def _has_secret_key(request: Request, secret_key: str) -> bool:
+def _has_secret_key(headers: dict[str, str], secret_key: str) -> bool:
     """Check the key without telling through the response time how much of it fits."""
-    headers = request.headers
-    key = headers.get("Authorization") or headers.get("X-Api-Key") or ""
+    key = headers.get("authorization") or headers.get("x-api-key") or ""
     if key[:7].lower() == "bearer ":
         key = key[7:]
-    return hmac.compare_digest(key.strip().encode(), secret_key.encode())
+    return compare_digest(key.strip().encode(), secret_key.encode())
 
 
 def _send_reply(connection: socket.socket, reply: Reply) -> None:
     """Send an answer."""
     body = b""
+    headers = {"Connection": "close"}
     if reply.body is not None:
         text = json.dumps(reply.body, ensure_ascii=False, separators=(",", ":"))
         body = text.encode()
-    lines = [
-        f"HTTP/1.1 {reply.status} {http.client.responses[reply.status]}",
-        f"Content-Length: {len(body)}",
-        "Connection: close",
-    ]
-    if body:
-        lines.append("Content-Type: application/json")
+        headers["Content-Type"] = "application/json"
     if reply.status == 401:
-        lines.append('WWW-Authenticate: Bearer realm="hacknplan"')
+        headers["WWW-Authenticate"] = 'Bearer realm="hacknplan"'
     if reply.status == 405:
-        lines.append("Allow: POST")
-    head = "\r\n".join([*lines, "", ""]).encode()
-    connection.sendall(head + body)
+        headers["Allow"] = "POST"
+    headers["Content-Length"] = str(len(body))
+    # A text after the status is optional, and nobody reads it
+    send_message(connection, f"HTTP/1.1 {reply.status} ", headers, body)

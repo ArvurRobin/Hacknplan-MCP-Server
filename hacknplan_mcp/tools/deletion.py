@@ -5,6 +5,7 @@ Whole projects can't be deleted. There is no code for it.
 
 from __future__ import annotations
 
+from hacknplan_mcp.changes import ChangeSet
 from hacknplan_mcp.errors import ApiError, InvalidInputError
 from hacknplan_mcp.items import (
     ITEM_KINDS,
@@ -23,15 +24,15 @@ from hacknplan_mcp.text import nested
 from hacknplan_mcp.tools.attachments import read_attachments
 from hacknplan_mcp.tools.comments import MAX_COMMENT_LENGTH, read_comments
 from hacknplan_mcp.tools.planning import set_default_board
-from hacknplan_mcp.tools.registry import tool
-from hacknplan_mcp.tools.subtasks import read_subtasks
+from hacknplan_mcp.tools.registry import Tool
+from hacknplan_mcp.tools.subtasks import subtasks_of
 from hacknplan_mcp.tools.task_fields import fields_for_copy
 from hacknplan_mcp.tools.task_filter import tasks_with_tag
 from hacknplan_mcp.tools.time_tracking import read_time_entries
 from hacknplan_mcp.undo import undoes
 
 
-@tool(
+@Tool(
     title="Delete an item",
     access="delete",
     inputs={
@@ -62,15 +63,10 @@ def delete_item(
 
     snapshot = _take_snapshot(project, kind, item)
     text = f"Deleted {item_label(kind, item)}{_describe_contents(snapshot)}"
-    with project.start_change() as change:
-        change.send(
-            "DELETE",
-            item_path(project, kind, item_id),
-            ITEM_KINDS[kind].deletion_body,
-            item=f"{kind} {item_id}",
-            text=text,
-            undo_step=snapshot,
-        )
+    with ChangeSet(project) as change:
+        path = item_path(project, kind, item_id)
+        project.api.delete(path, ITEM_KINDS[kind].deletion_body)
+        change.record(f"{kind} {item_id}", text, snapshot)
     project.forget(kind)
     return change.report(text)
 
@@ -128,16 +124,13 @@ def _take_snapshot(project: Project, kind: str, item: dict) -> dict:
     today's date. So their text mentions who wrote them and when.
     """
     item_id = id_of_item(kind, item)
-    snapshot: dict = {"deleted_item": kind}  # the first key names the undo function
+    # The first key names the undo function
+    snapshot = {"deleted_item": kind, "fields": current_fields(project, kind, item)}
     if kind == "task":
         snapshot.update(_take_task_snapshot(project, item))
     elif kind == "tag":
-        snapshot["fields"] = current_fields(project, kind, item)
-        snapshot["tagged_tasks"] = [
-            task["workItemId"] for task in tasks_with_tag(project, item_id)
-        ]
+        snapshot["tagged_tasks"] = tasks_with_tag(project, item_id)
     else:
-        snapshot["fields"] = current_fields(project, kind, item)
         snapshot["is_closed"] = bool(item.get("closingDate"))
         snapshot["is_default"] = bool(item.get("isDefault"))
     if kind in ("task", "design element"):
@@ -152,8 +145,7 @@ def _take_snapshot(project: Project, kind: str, item: dict) -> dict:
 def _take_task_snapshot(project: Project, task: dict) -> dict:
     """Collect what only tasks have: a stage, subtasks and logged time."""
     task_id = task["workItemId"]
-    subtasks_path = f"{item_path(project, 'task', task_id)}/subtasks"
-    subtasks = read_subtasks(project.api, subtasks_path)
+    subtasks = subtasks_of(project, task_id).read()
     fields = fields_for_copy(project, task)
     fields["subTasks"] = [subtask["title"] for subtask in subtasks]
     return {
@@ -205,13 +197,14 @@ class ItemRestorer:
         project = self._project
         kind = self._kind
         item = create_item(project, kind, self._snapshot["fields"])
-        path = item_path(project, kind, id_of_item(kind, item))
+        item_id = id_of_item(kind, item)
+        path = item_path(project, kind, item_id)
 
         if self._snapshot.get("stage_id"):
             stage = {"stageId": self._snapshot["stage_id"]}
             self._try("the stage", project.api.patch, path, stage)
         if self._snapshot.get("finished_subtasks"):
-            self._try("the state of the subtasks", self._check_subtasks, path)
+            self._try("the state of the subtasks", self._check_subtasks, item_id)
         for entry in self._snapshot.get("time_entries", []):
             self._try("a time entry", project.api.post, f"{path}/worklogs", entry)
         for comment in self._snapshot.get("comments", []):
@@ -236,14 +229,12 @@ class ItemRestorer:
         except ApiError as error:
             self._problems.append(f"{part} ({error})")
 
-    def _check_subtasks(self, path: str) -> None:
+    def _check_subtasks(self, task_id: int) -> None:
         """Check off the subtasks that were already done."""
-        subtasks = read_subtasks(self._project.api, f"{path}/subtasks")
+        subtasks = subtasks_of(self._project, task_id)
+        ids = [subtask["subTaskId"] for subtask in subtasks.read()]
         for position in self._snapshot["finished_subtasks"]:
-            subtask_id = subtasks[position]["subTaskId"]
-            self._project.api.patch(
-                f"{path}/subtasks/{subtask_id}", {"isCompleted": True}
-            )
+            subtasks.change(ids[position], "isCompleted", True)
 
     def _add_comment(self, path: str, comment: str) -> None:
         """Write a comment again. With the author it can be too long for one."""

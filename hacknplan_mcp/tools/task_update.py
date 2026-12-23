@@ -10,7 +10,7 @@ from hacknplan_mcp.items import item_label, item_path, read_item
 from hacknplan_mcp.project import Project
 from hacknplan_mcp.schema import array, boolean, integer, record, string
 from hacknplan_mcp.tools.comments import MAX_COMMENT_LENGTH, add_comment
-from hacknplan_mcp.tools.registry import tool
+from hacknplan_mcp.tools.registry import Tool
 from hacknplan_mcp.tools.subtasks import SUBTASK_INPUTS, SubtaskChanges
 from hacknplan_mcp.tools.task_fields import (
     TASK_INPUTS,
@@ -56,7 +56,7 @@ LINK_INPUTS = {
 Link = namedtuple("Link", "list_name linked_id is_added note")
 
 
-@tool(
+@Tool(
     title="Change tasks",
     access="write",
     areas=("tasks",),
@@ -77,7 +77,7 @@ def update_tasks(project: Project, tasks: list[dict]) -> str:
                 f"Task #{task_id} is listed twice. Put its changes into one entry."
             )
     updates = [TaskUpdate(project, request) for request in tasks]
-    with project.start_change() as change:
+    with ChangeSet(project) as change:
         lines = [update.apply(change) for update in updates]
     return change.report(*lines)
 
@@ -126,12 +126,9 @@ class TaskUpdate:
         elif is_story and not should_be_story:
             self._check_can_become_task()
             self._fields["isStory"] = False
-        elif is_story:
-            self._check_fits_story()
-
-    def _check_fits_story(self) -> None:
-        """Refuse what only makes sense for tasks."""
-        if self._fields.get("categoryId") or self._fields.get("parentId"):
+        elif is_story and (
+            self._fields.get("categoryId") or self._fields.get("parentId")
+        ):
             raise InvalidInputError(
                 f"#{self._task['workItemId']} is a user story. Stories have no "
                 "category and can't be part of another story."
@@ -186,18 +183,11 @@ class TaskUpdate:
         """Add or remove one tag, member or dependency."""
         list_path = f"{self._path}/{link.list_name}"
         entry_path = f"{list_path}/{link.linked_id}"
-        item = f"task {self._task['workItemId']}"
-        text = f"{item_label('task', self._task)}: {link.note}"
         if link.is_added:
+            self._project.api.post(list_path, link.linked_id)
             undo_step = {"call": "DELETE", "path": entry_path}
-            change.send(
-                "POST",
-                list_path,
-                link.linked_id,
-                item=item,
-                text=text,
-                undo_step=undo_step,
-            )
         else:
+            self._project.api.delete(entry_path)
             undo_step = {"call": "POST", "path": list_path, "body": link.linked_id}
-            change.send("DELETE", entry_path, item=item, text=text, undo_step=undo_step)
+        text = f"{item_label('task', self._task)}: {link.note}"
+        change.record(f"task {self._task['workItemId']}", text, undo_step)

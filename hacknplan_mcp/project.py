@@ -6,7 +6,6 @@ from collections import namedtuple
 from collections.abc import Iterator
 
 from hacknplan_mcp.cache import ExpiringCache
-from hacknplan_mcp.changes import ChangeSet
 from hacknplan_mcp.design_tree import DesignElement, build_design_tree
 from hacknplan_mcp.errors import InvalidInputError
 from hacknplan_mcp.matching import find_match
@@ -45,12 +44,8 @@ class Project:
         self.is_closed = bool(data.get("closingDate"))
         self.counts_hours = "hour" in str(data.get("costMetric")).lower()
         self.unit = "h" if self.counts_hours else "pt"
-        self._undo_log = context.undo_log
+        self.undo_log = context.undo_log
         self._cache = ExpiringCache()
-
-    def start_change(self) -> ChangeSet:
-        """Everything that changes the project happens inside of a change set."""
-        return ChangeSet(self, self._undo_log)
 
     # Names and ids
 

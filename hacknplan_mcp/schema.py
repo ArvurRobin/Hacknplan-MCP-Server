@@ -15,20 +15,12 @@ MAX_NUMBER = 2**31 - 1  # the largest id that Hack'n'Plan can have
 
 def string(description: str = "", choices: tuple[str, ...] = (), max_length: int = 0):
     """Describe a text, optionally one of several choices."""
-    schema = _describe("string", description)
-    if choices:
-        schema["enum"] = list(choices)
-    if max_length:
-        schema["maxLength"] = max_length
-    return schema
+    return _describe("string", description, enum=[*choices], maxLength=max_length)
 
 
 def integer(description: str = "", maximum: int = 0) -> dict:
     """Describe a whole number."""
-    schema = _describe("integer", description)
-    if maximum:
-        schema["maximum"] = maximum
-    return schema
+    return _describe("integer", description, maximum=maximum)
 
 
 def number(description: str = "") -> dict:
@@ -43,11 +35,7 @@ def boolean(description: str = "") -> dict:
 
 def array(items: dict, description: str = "", max_items: int = 0) -> dict:
     """Describe a list."""
-    schema = _describe("array", description)
-    schema["items"] = items
-    if max_items:
-        schema["maxItems"] = max_items
-    return schema
+    return _describe("array", description, items=items, maxItems=max_items)
 
 
 def record(properties: dict, required: tuple[str, ...] = ()) -> dict:
@@ -60,12 +48,10 @@ def record(properties: dict, required: tuple[str, ...] = ()) -> dict:
     }
 
 
-def _describe(value_type: str, description: str) -> dict:
-    """Return the part that all descriptions have in common."""
-    schema = {"type": value_type}
-    if description:
-        schema["description"] = description
-    return schema
+def _describe(value_type: str, description: str, **limits) -> dict:
+    """Build a description. Everything that is empty is left out."""
+    schema = {"type": value_type, "description": description, **limits}
+    return {name: value for name, value in schema.items() if value}
 
 
 # Checking inputs

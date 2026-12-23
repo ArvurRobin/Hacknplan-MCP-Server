@@ -25,11 +25,6 @@ from xml.parsers import expat
 from hacknplan_mcp.errors import UnreadableFileError
 from hacknplan_mcp.text import format_size
 
-# Only for type checkers. Importing 'typing' would cost memory at every start.
-TYPE_CHECKING = False
-if TYPE_CHECKING:
-    from typing import IO
-
 MAX_MEMORY = 150 * 1024 * 1024  # together with the server it must fit into MemoryMax
 MAX_UNPACKED_SIZE = 100 * 1024 * 1024
 MAX_TEXT_LENGTH = 1_000_000
@@ -220,7 +215,7 @@ def _read_xml(
                 parents[-1].remove(element)
 
 
-def _reject_doctype(xml_file: IO[bytes]) -> None:
+def _reject_doctype(xml_file: zipfile.ZipExtFile) -> None:
     """Stop if an XML file has a DOCTYPE.
 
     Only there can a file define abbreviations that grow to gigabytes when they are

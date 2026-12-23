@@ -7,6 +7,7 @@ from hacknplan_mcp.items import current_fields, item_path
 from hacknplan_mcp.project import Project
 from hacknplan_mcp.schema import number, string
 from hacknplan_mcp.text import normalize, parse_date
+from hacknplan_mcp.tools.inputs import DATE, DESIGN_ELEMENT
 
 # Fields that many tasks often have in common
 SHARED_INPUTS = {
@@ -14,15 +15,15 @@ SHARED_INPUTS = {
     "stage": string(),
     "category": string(),
     "importance": string(),
-    "design_element": string("Name, id or path like 'Weapons > Rifle'"),
+    "design_element": DESIGN_ELEMENT,
 }
 TASK_INPUTS = {
     "title": string(),
     "description": string("Markdown"),
     **SHARED_INPUTS,
     "estimate": number("In the project's unit (hours or points)"),
-    "start_date": string("YYYY-MM-DD"),
-    "due_date": string("YYYY-MM-DD"),
+    "start_date": DATE,
+    "due_date": DATE,
 }
 
 # Inputs of the tools -> fields in Hack'n'Plan
@@ -54,13 +55,13 @@ def translate_fields(project: Project, request: dict) -> dict:
     if "title" in request and not request["title"].strip():
         raise InvalidInputError("A task needs a title.")
     return {
-        field: _translate_value(project, name, request[name])
+        field: translate_value(project, name, request[name])
         for name, field in FIELD_NAMES.items()
         if name in request
     }
 
 
-def _translate_value(project: Project, name: str, value):
+def translate_value(project: Project, name: str, value):
     """Translate one input: names into ids, and dates into timestamps."""
     if name in ("start_date", "due_date"):
         return parse_date(value)
@@ -70,7 +71,9 @@ def _translate_value(project: Project, name: str, value):
         return project.design_element_id(value)
     if name == "importance":
         return project.id_of("importance level", value)
-    if name in ("stage", "category"):
+    if name == "assigned_to":
+        return project.member_id(value)
+    if name in ("stage", "category", "milestone"):
         return project.id_of(name, value)
     return value
 

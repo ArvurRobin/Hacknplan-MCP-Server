@@ -1,6 +1,6 @@
 # Hack'n'Plan server for Claude
 
-Lets Claude work with your Hack'n'Plan projects. It runs on your own Linux server and sleeps when nobody needs it. This is version 1.2.1 ([what changed](CHANGELOG.md)).
+Lets Claude work with your Hack'n'Plan projects. It runs on your own Linux server and sleeps when nobody needs it. This is version 1.3.0 ([what changed](CHANGELOG.md)).
 
 ## Quick start (Ubuntu and Debian)
 
@@ -214,25 +214,38 @@ sudo bash /opt/hacknplan-mcp/install.sh --remove
 
 ## Reading the code
 
-A request from Claude passes these files in `hacknplan_mcp/` from top to bottom:
+A request from Claude passes these files in `hacknplan_mcp/` from top to bottom. Every function has a short description of what it does.
 
 | File | What it does |
 | --- | --- |
 | `http_server.py` | Receives the request and checks the secret key. |
 | `protocol.py` | Understands the message (MCP) and builds the answer. |
 | `application.py` | Reads `config.ini` again if it has changed, and runs the tool. |
-| `tools/` | What Claude can do, one file per topic. `registry.py` has the list of tools and checks permissions. |
+| `tools/` | What Claude can do, one file per topic. `registry.py` has the list of tools and checks permissions, `inputs.py` has what several tools share. |
 | `project.py` | Knows a project and finds names: boards, tags, members and so on. |
 | `items.py` | Reads and changes tasks, boards, milestones, design elements and tags. |
 | `changes.py` | Groups the steps of one change and records how to take it back. |
 | `undo_log.py`, `undo.py` | Store the recorded steps, and take them back. |
 | `api_client.py` | Sends the requests to Hack'n'Plan. |
 
-A good place to start is `tools/tags.py`, a short and complete tool. It checks the whole request first, then changes something inside of `project.start_change()`, and the undo works by itself.
+These help them:
 
-To add a tool, write a function with the `@tool` decorator in a file in `tools/`, and add the file to `tools/__init__.py`. Claude reads the docstring of the function as its description.
+| File | What it does |
+| --- | --- |
+| `cli.py`, `settings.py`, `webserver_config.py` | Commands, `config.ini`, settings for nginx, Apache and Caddy. |
+| `http_messages.py` | Reads and sends HTTP, for requests from Claude and to Hack'n'Plan. |
+| `file_reader.py`, `office_text.py`, `image_scaler.py` | Turn attachments into text or images. |
+| `schema.py`, `matching.py`, `ordering.py`, `text.py` and others | Check inputs, find names, sort lists, format dates. |
 
-Run the tests with `python3 -m unittest`. They don't need a Hack'n'Plan account.
+A good place to start is `tools/tags.py`, a short and complete tool. It checks the whole request first, then changes something inside of `with ChangeSet(project)`, and the undo works by itself.
+
+To add a tool, write a function with the `@Tool` decorator in a file in `tools/`. Claude reads the docstring of the function as its description. A new file also has to be listed in `tools/__init__.py`.
+
+Run the tests after every change. They need nothing but Python, take about 15 seconds and never contact Hack'n'Plan:
+
+```
+python3 -m unittest
+```
 
 ## If something doesn't work
 
@@ -251,26 +264,3 @@ sudo journalctl -u hacknplan-mcp -n 30
 | "Hack'n'Plan refused this" | The Hack'n'Plan key is missing a box from step 1. Create a new one. |
 | Claude can't see an image | Try a smaller number for `largest_image_kb` in `config.ini`. |
 | `status=226/NAMESPACE` in the log | Your vServer doesn't support the sandbox: `sudo bash /opt/hacknplan-mcp/install.sh --no-sandbox` |
-
-## How the code is organized
-
-Start reading in `cli.py`. Every function has a short description of what it does.
-
-| Module in `hacknplan_mcp/` | What it does |
-| --- | --- |
-| `cli.py`, `settings.py`, `webserver_config.py` | Commands, `config.ini`, settings for nginx, Apache and Caddy |
-| `http_server.py`, `protocol.py`, `application.py` | The way of a message from Claude: web request, MCP message, tool |
-| `tools/` | One module for each topic. A function with `@tool` is something Claude can do. `registry.py` keeps the list |
-| `context.py`, `project.py`, `items.py` | Projects, finding things by name, reading and changing them |
-| `changes.py`, `undo_log.py`, `undo.py` | Recording changes and taking them back |
-| `api_client.py` | The connection to Hack'n'Plan |
-| `file_reader.py`, `office_text.py`, `image_scaler.py` | Turning attachments into text or images |
-| `schema.py`, `matching.py`, `ordering.py`, `text.py` and others | Small helpers |
-
-To add a tool, write a function with `@tool` in one of the modules in `tools/`. A new module also has to be listed in `tools/__init__.py`.
-
-Run the tests after every change. They need nothing but Python, take about 15 seconds and never contact Hack'n'Plan:
-
-```
-python3 -m unittest
-```

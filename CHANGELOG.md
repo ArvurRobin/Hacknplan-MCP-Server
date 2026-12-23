@@ -1,5 +1,43 @@
 # Changelog
 
+## 1.3.0 (2026-12-23)
+
+This version makes the server smaller and faster. It has the same tools, answers and settings as before, `config.ini` doesn't need any changes, and older changes can still be undone.
+
+Measured with Python 3.12, the version of Ubuntu 24.04:
+
+| | 1.2.1 | 1.3.0 |
+| --- | --- | --- |
+| Memory while it waits | 22.6 MB | 12.7 MB |
+| Memory after it has talked to Hack'n'Plan | 27.2 MB | 23.2 MB |
+| CPU time to wake up | 41 to 52 ms | 24 to 26 ms |
+| Memory for sorting 2000 tasks by last change | 7.6 MB | 1.2 MB |
+| Lines of the program | 6341 | 6181 |
+
+### Less memory and CPU time
+
+- **Encryption is loaded when it's needed**, which is the first request to Hack'n'Plan. Waking up and listing the tools work without it.
+- **HTTP is read by a small module of its own**, `http_messages.py`. Python's version also loads everything for emails. Requests from Claude and answers from Hack'n'Plan share this module now.
+- **Searches only keep the tasks that are shown.** Before, sorting by last change or position kept up to 2000 complete tasks in memory.
+- **The undo log is read line by line** to find the next number, instead of loading all changes.
+
+### Less code
+
+- Subtasks and cards share the code that sorts them and restores their order.
+- The fields of tasks, boards, milestones, design elements and tags are in one table, and the filters of the task search in another.
+- Tools are declared with `@Tool` directly, without a second list of the same settings.
+- A change is made and recorded in two plain lines. The extra function for both is gone.
+- `details.py` and `targets.py` are one file, `inputs.py`. `log.py` is part of `application.py`.
+- The README explained the code twice. Now there is one section, "Reading the code".
+
+### Changed
+
+- If a connection breaks, the message says "the connection was cut off" instead of Python's own words.
+
+### For developers
+
+- New tests for `http_messages.py`: every kind of answer that HTTP allows, broken answers and size limits.
+
 ## 1.2.1 (2026-12-23)
 
 This version only makes the code easier to read. Everything works as before, and `config.ini` doesn't need any changes.

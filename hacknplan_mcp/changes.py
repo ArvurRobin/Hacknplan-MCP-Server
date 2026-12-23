@@ -13,12 +13,7 @@ from hacknplan_mcp.items import (
     item_path,
     write_fields,
 )
-from hacknplan_mcp.undo_log import UndoLog
-
-# Only for type checkers. Importing 'typing' would cost memory at every start.
-TYPE_CHECKING = False
-if TYPE_CHECKING:
-    from hacknplan_mcp.project import Project
+from hacknplan_mcp.project import Project
 
 
 class ChangeSet:
@@ -27,15 +22,15 @@ class ChangeSet:
     Every step is recorded right after Hack'n'Plan has accepted it. If a later step
     fails, the error message says what was already done:
 
-        with project.start_change() as change:
+        with ChangeSet(project) as change:
             change.update("board", board, {"name": "Sprint 2"})
         return change.report("Renamed the board")
     """
 
-    def __init__(self, project: Project, undo_log: UndoLog) -> None:
+    def __init__(self, project: Project) -> None:
         """Prepare a change. It gets its number with the first recorded step."""
         self.project = project
-        self._undo_log = undo_log
+        self._undo_log = project.undo_log
         self._number: int | None = None
         self._finished_steps: list[str] = []
         self._can_be_undone = False
@@ -70,21 +65,6 @@ class ChangeSet:
         self._finished_steps.append(text)
         self._can_be_undone = self._can_be_undone or bool(undo_steps)
         self._undo_log.add_entry(self._number, self.project.id, item, text, undo_steps)
-
-    def send(
-        self,
-        method: str,
-        path: str,
-        body: object = None,
-        *,
-        item: str,
-        text: str,
-        undo_step: dict,
-    ):
-        """Send a request that changes something, and record it."""
-        answer = self.project.api.request(method, path, body)
-        self.record(item, text, undo_step)
-        return answer
 
     def create(self, kind: str, fields: dict) -> dict:
         """Create an item and return it."""

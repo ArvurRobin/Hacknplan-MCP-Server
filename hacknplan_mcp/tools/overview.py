@@ -9,10 +9,11 @@ from hacknplan_mcp.project import NAME_LISTS, Project
 from hacknplan_mcp.rendering import is_closed_stage
 from hacknplan_mcp.schema import string
 from hacknplan_mcp.text import format_amount, format_period, join_parts, nested
-from hacknplan_mcp.tools.registry import PROJECT_INPUT, tool
+from hacknplan_mcp.tools.inputs import DESIGN_ELEMENT, find_design_element
+from hacknplan_mcp.tools.registry import PROJECT_INPUT, Tool
 
 
-@tool(title="Show project", needs_project=False, inputs={"project": PROJECT_INPUT})
+@Tool(title="Show project", needs_project=False, inputs={"project": PROJECT_INPUT})
 def get_project(context: Context, project: str = "") -> str:
     """List the projects, or show the names of everything in a project.
 
@@ -34,12 +35,12 @@ def get_project(context: Context, project: str = "") -> str:
     return "\n".join(lines)
 
 
-@tool(
+@Tool(
     title="Show progress",
     inputs={
         "board": string(),
         "milestone": string(),
-        "design_element": string("Name, id or path like 'Weapons > Rifle'"),
+        "design_element": DESIGN_ELEMENT,
     },
 )
 def get_progress(
@@ -74,9 +75,7 @@ def get_progress(
 def _introduce_design_element(project: Project, wanted: str) -> tuple[str, list[str]]:
     """Return the address of a design element and the first lines about it."""
     project.settings.require_read("design_model")
-    element_id = project.design_element_id(wanted)
-    if element_id is None:
-        raise InvalidInputError("Which design element?")
+    element_id = find_design_element(project, wanted)
     title = " > ".join(project.design_element(element_id).path)
     return item_path(project, "design element", element_id), [title]
 

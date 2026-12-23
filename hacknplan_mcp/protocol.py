@@ -8,7 +8,6 @@ from __future__ import annotations
 
 import base64
 from collections import namedtuple
-from collections.abc import Mapping
 
 from hacknplan_mcp import __version__
 from hacknplan_mcp.application import Application
@@ -42,7 +41,7 @@ Reply = namedtuple("Reply", "status body")
 class Message:
     """A message from Claude."""
 
-    def __init__(self, data: dict, headers: Mapping[str, str]) -> None:
+    def __init__(self, data: dict, headers: dict[str, str]) -> None:
         """Take over the parts of the message that matter."""
         self.id = data.get("id")
         self.method = data.get("method")
@@ -52,24 +51,24 @@ class Message:
         self._headers = headers
         self.version = (
             self._meta_version
-            or headers.get("MCP-Protocol-Version")
+            or headers.get("mcp-protocol-version")
             or OLDER_VERSIONS[-1]
         )
         self.is_modern = self.version in MODERN_VERSIONS and self.method != "initialize"
 
     def has_matching_headers(self) -> bool:
         """Check that the headers of a modern message say the same as its content."""
-        if self._headers.get("MCP-Protocol-Version") != self._meta_version:
+        if self._headers.get("mcp-protocol-version") != self._meta_version:
             return False
-        if self._headers.get("Mcp-Method") != self.method:
+        if self._headers.get("mcp-method") != self.method:
             return False
         if self.method != "tools/call":
             return True
-        return _decode_header(self._headers.get("Mcp-Name")) == self.params.get("name")
+        return _decode_header(self._headers.get("mcp-name")) == self.params.get("name")
 
 
 def handle_message(
-    application: Application, headers: Mapping[str, str], data: object
+    application: Application, headers: dict[str, str], data: object
 ) -> Reply:
     """Answer one message from Claude."""
     if not isinstance(data, dict) or data.get("jsonrpc") != "2.0":
@@ -131,32 +130,28 @@ def _success(message: Message, result: dict, lifetime: int | None = None) -> Rep
 
 def _initialize(_application: Application, message: Message) -> Reply:
     """Start a conversation in the older generation of the protocol."""
-    requested = message.params.get("protocolVersion")
-    version = requested if requested in OLDER_VERSIONS else OLDER_VERSIONS[0]
-    return _success(
-        message,
-        {
-            "protocolVersion": version,
-            "capabilities": CAPABILITIES,
-            "serverInfo": SERVER_INFO,
-            "instructions": INSTRUCTIONS,
-        },
-    )
+    version = message.params.get("protocolVersion")
+    if version not in OLDER_VERSIONS:
+        version = OLDER_VERSIONS[0]
+    result = {
+        "protocolVersion": version,
+        "capabilities": CAPABILITIES,
+        "serverInfo": SERVER_INFO,
+        "instructions": INSTRUCTIONS,
+    }
+    return _success(message, result)
 
 
 def _discover(_application: Application, message: Message) -> Reply:
     """Introduce the server in the modern generation of the protocol."""
     if not message.is_modern:
         return _unknown_method(message)
-    return _success(
-        message,
-        {
-            "supportedVersions": list(MODERN_VERSIONS),
-            "capabilities": CAPABILITIES,
-            "instructions": INSTRUCTIONS,
-        },
-        LIST_LIFETIME,
-    )
+    result = {
+        "supportedVersions": list(MODERN_VERSIONS),
+        "capabilities": CAPABILITIES,
+        "instructions": INSTRUCTIONS,
+    }
+    return _success(message, result, LIST_LIFETIME)
 
 
 def _ping(_application: Application, message: Message) -> Reply:

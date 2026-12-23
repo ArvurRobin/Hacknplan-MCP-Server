@@ -1,0 +1,64 @@
+"""Inputs that several tools have in common, and what they mean."""
+
+from __future__ import annotations
+
+from hacknplan_mcp.errors import InvalidInputError
+from hacknplan_mcp.items import read_item
+from hacknplan_mcp.project import Project
+from hacknplan_mcp.schema import integer, string
+from hacknplan_mcp.text import parse_date
+
+DATE = string("YYYY-MM-DD")
+DESIGN_ELEMENT = string("Name, id or path like 'Weapons > Rifle'")
+
+# The task or design element that a tool works with
+TARGET_INPUTS = {"task": integer("Task number"), "design_element": DESIGN_ELEMENT}
+
+# What boards, milestones and design elements have in common
+DETAIL_INPUTS = {
+    "name": string("New name"),
+    "description": string("Markdown"),
+    "start_date": DATE,
+    "due_date": DATE,
+}
+
+
+def find_target(
+    project: Project, task: int | None, design_element: str | None
+) -> tuple[str, dict]:
+    """Return what kind of item is meant, and the item itself."""
+    if (task is None) == (design_element is None):
+        raise InvalidInputError("Name either a 'task' or a 'design_element'.")
+    if task is not None:
+        return "task", read_item(project, "task", task)
+    element_id = find_design_element(project, design_element or "")
+    return "design element", read_item(project, "design element", element_id)
+
+
+def find_design_element(project: Project, wanted: str) -> int:
+    """Return the id of a design element. Here, an empty text is a mistake."""
+    element_id = project.design_element_id(wanted)
+    if element_id is None:
+        raise InvalidInputError("Which design element?")
+    return element_id
+
+
+def translate_details(kind: str, details: dict) -> dict:
+    """Translate DETAIL_INPUTS into what Hack'n'Plan expects.
+
+    Only what Claude has sent is included. An empty text empties a field.
+    """
+    fields = {}
+    if "name" in details:
+        if not details["name"].strip():
+            raise InvalidInputError(f"A {kind} needs a name.")
+        fields["name"] = details["name"]
+    if "description" in details:
+        # Hack'n'Plan calls the text of a milestone 'general info'
+        field = "generalInfo" if kind == "milestone" else "description"
+        fields[field] = details["description"]
+    if "start_date" in details:
+        fields["startDate"] = parse_date(details["start_date"])
+    if "due_date" in details:
+        fields["dueDate"] = parse_date(details["due_date"])
+    return fields

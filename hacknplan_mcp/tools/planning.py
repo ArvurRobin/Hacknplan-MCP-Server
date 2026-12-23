@@ -9,15 +9,15 @@ from hacknplan_mcp.project import Project
 from hacknplan_mcp.rendering import is_closed_task
 from hacknplan_mcp.schema import boolean, string
 from hacknplan_mcp.text import normalize
-from hacknplan_mcp.tools.details import DETAIL_INPUTS, translate_details
-from hacknplan_mcp.tools.registry import tool
+from hacknplan_mcp.tools.inputs import DETAIL_INPUTS, translate_details
+from hacknplan_mcp.tools.registry import Tool
 from hacknplan_mcp.tools.task_filter import MAX_SEARCHED_TASKS
 from hacknplan_mcp.undo import restore_value, undoes
 
 STATUS_INPUT = string(choices=("open", "closed"))
 
 
-@tool(
+@Tool(
     title="Create or change a board",
     access="write",
     areas=("boards",),
@@ -47,14 +47,14 @@ def save_board(
             project.id_of("milestone", milestone) if milestone else None
         )
     item = _find_item(project, "board", board, fields, status)
-    with project.start_change() as change:
+    with ChangeSet(project) as change:
         item, notes = _save_item(change, "board", item, fields, status)
         if default is not None:
             notes += _set_default(change, item, default)
     return change.report(_describe_result("board", item, notes))
 
 
-@tool(
+@Tool(
     title="Create or change a milestone",
     access="write",
     areas=("milestones",),
@@ -74,7 +74,7 @@ def save_milestone(
     """
     fields = translate_details("milestone", details)
     item = _find_item(project, "milestone", milestone, fields, status)
-    with project.start_change() as change:
+    with ChangeSet(project) as change:
         item, notes = _save_item(change, "milestone", item, fields, status)
     return change.report(_describe_result("milestone", item, notes))
 
