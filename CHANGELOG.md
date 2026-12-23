@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.4.3 (2026-12-24)
+
+Attachments were tested with the real Hack'n'Plan for the first time. That showed one mistake.
+
+### Fixed
+
+- **Size of attachments:** `get_tasks` and `get_design_model` showed sizes that were 1024 times too small, for example "36 bytes" instead of "36 KB". Files that are too large (over 25 MB) are now refused before they are downloaded.
+
 ## 1.4.2 (2026-12-24)
 
 This version fixes how tasks in user stories get their board and design element. `config.ini` doesn't need any changes.

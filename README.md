@@ -1,6 +1,6 @@
 # Hack'n'Plan server for Claude
 
-Lets Claude work with your Hack'n'Plan projects. It runs on your own Linux server and sleeps when nobody needs it. This is version 1.4.2 ([what changed](CHANGELOG.md)).
+Lets Claude work with your Hack'n'Plan projects. It runs on your own Linux server and sleeps when nobody needs it. This is version 1.4.3 ([what changed](CHANGELOG.md)).
 
 ## Quick start (Ubuntu and Debian)
 

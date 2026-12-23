@@ -9,7 +9,7 @@ import unittest
 import hacknplan_mcp.tools  # noqa: F401 (fills the list of tools)
 from hacknplan_mcp import undo_log
 from hacknplan_mcp.context import Context
-from hacknplan_mcp.errors import ApiError, InvalidInputError
+from hacknplan_mcp.errors import ApiError, InvalidInputError, UnreadableFileError
 from hacknplan_mcp.settings import Settings
 from hacknplan_mcp.tools.registry import TOOLS
 from tests.fake_hacknplan import FakeHackNPlan
@@ -357,6 +357,29 @@ class SortTest(ToolTest):
         lines = self.run_tool("find_tasks", sort="updated").splitlines()
         titles = [line.split(" | ")[0].split(" ", 1)[1] for line in lines]
         self.assertEqual(titles, ["Changed last", "Changed first", "Never changed"])
+
+
+class AttachmentTest(ToolTest):
+    """Hack'n'Plan gives the size of a file in KB."""
+
+    def setUp(self):
+        super().setUp()
+        self.task = self.api.add_task("Dragon")
+
+    def attach(self, size: int) -> None:
+        """Attach a file to all tasks."""
+        file = {"name": "a.txt", "size": size, "url": "https://example.com/a.txt"}
+        entry = {"attachmentId": 1, "file": file, "creationDate": "2026-12-23T12:00:00"}
+        self.api.attachments = [entry]
+
+    def test_list_shows_the_size(self):
+        self.attach(36)
+        self.assertIn("a.txt (id 1, 36 KB", self.run_tool("get_tasks", ids=[self.task]))
+
+    def test_large_file_is_not_downloaded(self):
+        self.attach(30 * 1024)
+        with self.assertRaisesRegex(UnreadableFileError, r"too large .*\(30.0 MB\)"):
+            self.run_tool("read_attachment", task=self.task)
 
 
 class ProgressTest(ToolTest):
