@@ -11,8 +11,14 @@ from hacknplan_mcp.project import Project
 from hacknplan_mcp.rendering import author_and_date, author_of
 from hacknplan_mcp.schema import array, integer, number, record, string
 from hacknplan_mcp.text import format_amount, format_date, join_parts, parse_date
-from hacknplan_mcp.tools.registry import tool
-from hacknplan_mcp.tools.task_filter import PLACE_INPUTS, TaskFilter, last_changed_first
+from hacknplan_mcp.tools.inputs import DATE
+from hacknplan_mcp.tools.registry import Tool
+from hacknplan_mcp.tools.task_filter import (
+    NEWEST_FIRST,
+    PLACE_INPUTS,
+    TaskFilter,
+    last_change,
+)
 from hacknplan_mcp.undo import restore_value, undoes
 
 MAX_TASKS_WITH_TIME = 200  # each of them takes a request
@@ -29,7 +35,7 @@ TIME_ENTRY_INPUT = record(
 )
 
 
-@tool(
+@Tool(
     title="Log time",
     access="write",
     areas=("tasks",),
@@ -59,7 +65,7 @@ def log_time(project: Project, entries: list[dict]) -> str:
 
     logged = {task_id: task.get("loggedCost") or 0 for task_id, task in tasks.items()}
     lines = []
-    with project.start_change() as change:
+    with ChangeSet(project) as change:
         for entry in entries:
             task = tasks[entry["task"]]
             if "entry" in entry:
@@ -76,14 +82,14 @@ def log_time(project: Project, entries: list[dict]) -> str:
     return change.report(*lines)
 
 
-@tool(
+@Tool(
     title="Show logged time",
     areas=("tasks",),
     inputs={
         **PLACE_INPUTS,
         "member": string("Name or 'me'"),
-        "since": string("YYYY-MM-DD"),
-        "until": string("YYYY-MM-DD"),
+        "since": DATE,
+        "until": DATE,
     },
 )
 def get_time_entries(
@@ -157,8 +163,9 @@ def _describe_entry(project: Project, entry: dict) -> str:
 
 def _tasks_with_time(project: Project, places: dict) -> list[dict]:
     """Find all tasks with logged time. The ones that changed last come first."""
-    tasks = last_changed_first(project, TaskFilter(project, places).query)
-    return [task for task in tasks if task.get("loggedCost")]
+    tasks = TaskFilter(project, {**places, "status": "all"}).find(**NEWEST_FIRST)
+    tasks_with_time = [task for task in tasks if task.get("loggedCost")]
+    return sorted(tasks_with_time, key=last_change, reverse=True)
 
 
 def _add_entry(change: ChangeSet, task: dict, entry: dict) -> str:
@@ -185,14 +192,9 @@ def _correct_entry(change: ChangeSet, task: dict, entry: dict, old_value: float)
         f"Changed entry {entry['entry']} on {item_label('task', task)} from "
         f"{format_amount(old_value)} to {format_amount(entry['value'])} {project.unit}"
     )
-    change.send(
-        "PUT",
-        path,
-        entry["value"],
-        item=f"task {entry['task']}",
-        text=text,
-        undo_step={"time_entry": path, "old": old_value, "new": entry["value"]},
-    )
+    project.api.put(path, entry["value"])
+    undo_step = {"time_entry": path, "old": old_value, "new": entry["value"]}
+    change.record(f"task {entry['task']}", text, undo_step)
     return text
 
 

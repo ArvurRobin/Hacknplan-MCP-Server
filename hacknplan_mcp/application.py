@@ -7,7 +7,6 @@ import time
 
 from hacknplan_mcp.context import Context
 from hacknplan_mcp.errors import SettingsError, UserFacingError
-from hacknplan_mcp.log import log, log_exception
 from hacknplan_mcp.settings import Settings
 from hacknplan_mcp.tools.registry import Tool, allowed_tools
 
@@ -17,6 +16,18 @@ UNEXPECTED_ERROR = (
     "The server hit an unexpected error. If this was a change, list_changes shows what "
     "was saved. Details are in its log: journalctl -u hacknplan-mcp"
 )
+
+
+def log(message: str) -> None:
+    """Write one line to the system journal (journalctl -u hacknplan-mcp)."""
+    print(message, flush=True)
+
+
+def log_exception() -> None:
+    """Write down everything that is known about the current exception."""
+    import traceback  # hardly ever needed, so it isn't loaded at every start
+
+    log(traceback.format_exc())
 
 
 class Application:

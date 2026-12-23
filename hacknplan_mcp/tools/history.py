@@ -9,7 +9,7 @@ from hacknplan_mcp.errors import InvalidInputError, NotFoundError
 from hacknplan_mcp.items import ITEM_KINDS
 from hacknplan_mcp.project import Project
 from hacknplan_mcp.schema import integer
-from hacknplan_mcp.tools.registry import tool
+from hacknplan_mcp.tools.registry import Tool
 from hacknplan_mcp.tools.task_filter import tasks_with_tag
 from hacknplan_mcp.undo import take_back
 from hacknplan_mcp.undo_log import RecordedChange
@@ -19,7 +19,7 @@ ONE_DAY = 24 * 60 * 60
 MAX_CONTENTS = 200
 
 
-@tool(
+@Tool(
     title="List changes",
     needs_project=False,
     inputs={"limit": integer("Default 15", maximum=100)},
@@ -31,7 +31,7 @@ def list_changes(context: Context, limit: int = 15) -> str:
     """
     project_names = {project.id: project.name for project in context.projects()}
     lines: list[str] = []
-    for change in reversed(_sorted_changes(context)):
+    for change in reversed(context.undo_log.read_changes()):
         if change.project_id not in project_names or len(lines) == limit:
             continue
         date = time.strftime("%Y-%m-%d %H:%M", time.localtime(change.timestamp))
@@ -46,7 +46,7 @@ def list_changes(context: Context, limit: int = 15) -> str:
     return "\n".join(lines) or "This server hasn't changed anything yet."
 
 
-@tool(
+@Tool(
     title="Take back a change",
     access="write",
     needs_project=False,
@@ -58,7 +58,7 @@ def undo_change(context: Context, change: int | None = None) -> str:
     Without a number, it's the latest one. What somebody else has changed since then is
     left alone.
     """
-    changes = _sorted_changes(context)
+    changes = context.undo_log.read_changes()
     chosen = _choose_change(changes, change)
     project = _find_project(context, chosen)
     for entry in chosen.entries:
@@ -87,12 +87,6 @@ def undo_change(context: Context, change: int | None = None) -> str:
         context.forget_everything()
     context.undo_log.mark_undone(chosen.number)
     return "\n".join([f"Change {chosen.number} was taken back.", *results])
-
-
-def _sorted_changes(context: Context) -> list[RecordedChange]:
-    """Return everything in the undo log, the oldest change first."""
-    changes = context.undo_log.read_changes()
-    return [changes[number] for number in sorted(changes)]
 
 
 def _choose_change(changes: list[RecordedChange], number: int | None) -> RecordedChange:
@@ -195,7 +189,7 @@ def _check_nothing_was_added(project: Project, new_items: list[dict]) -> None:
 
 def _check_tag_is_unused(project: Project, tag_id: int) -> None:
     """Protect a new tag that is in use by now. All tasks would lose it."""
-    numbers = [f"#{task['workItemId']}" for task in tasks_with_tag(project, tag_id)]
+    numbers = [f"#{task_id}" for task_id in tasks_with_tag(project, tag_id)]
     if numbers:
         raise InvalidInputError(
             f"Tag #{tag_id} is used by tasks: {', '.join(numbers[:50])}. They would "

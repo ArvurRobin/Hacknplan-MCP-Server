@@ -115,7 +115,7 @@ StateDirectory=$NAME
 StateDirectoryMode=0700
 UMask=0077
 
-# It can never slow down the rest of your machine. It normally needs about 25 MB.
+# It can never slow down the rest of your machine. It normally needs 13 to 25 MB.
 # Only opening large attachments takes more, and only for a short time
 MemoryMax=250M
 CPUQuota=50%

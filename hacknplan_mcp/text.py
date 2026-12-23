@@ -2,10 +2,7 @@
 
 from __future__ import annotations
 
-import calendar
 import datetime
-import re
-import time
 
 from hacknplan_mcp.errors import InvalidInputError
 
@@ -57,10 +54,9 @@ def format_date(timestamp: str | None) -> str:
     """Convert a UTC timestamp from Hack'n'Plan into a date in the user's time zone."""
     if not timestamp:
         return ""
-    numbers = [int(number) for number in re.findall(r"\d+", timestamp)[:6]]
-    numbers += [0] * (6 - len(numbers))
-    local_time = time.localtime(calendar.timegm(tuple(numbers)))
-    return time.strftime("%Y-%m-%d", local_time)
+    moment = datetime.datetime.fromisoformat(timestamp[:19])
+    local_time = moment.replace(tzinfo=datetime.timezone.utc).astimezone()
+    return local_time.date().isoformat()
 
 
 def format_period(item: dict) -> str:

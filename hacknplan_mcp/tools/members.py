@@ -7,13 +7,14 @@ from __future__ import annotations
 
 import re
 
+from hacknplan_mcp.changes import ChangeSet
 from hacknplan_mcp.errors import ConflictError, InvalidInputError
 from hacknplan_mcp.project import Project
 from hacknplan_mcp.schema import boolean, string
-from hacknplan_mcp.tools.registry import tool
+from hacknplan_mcp.tools.registry import Tool
 
 
-@tool(
+@Tool(
     title="Invite a member",
     access="write",
     areas=("members",),
@@ -45,7 +46,7 @@ def invite_member(
     invited_as = "as a guest" if guest else "as a member"
     if role_id is not None:
         invited_as += f" with the role {project.name_of('role', role_id)}"
-    with project.start_change() as change:
+    with ChangeSet(project) as change:
         try:
             answer = project.api.post(f"{project.path}/users", body)
         except ConflictError:

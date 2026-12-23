@@ -11,8 +11,8 @@ from hacknplan_mcp.project import Project
 from hacknplan_mcp.rendering import describe_task
 from hacknplan_mcp.schema import array, boolean, integer, record, string
 from hacknplan_mcp.text import nested, normalize
-from hacknplan_mcp.tools.registry import tool
-from hacknplan_mcp.tools.subtasks import read_subtasks
+from hacknplan_mcp.tools.registry import Tool
+from hacknplan_mcp.tools.subtasks import subtasks_of
 from hacknplan_mcp.tools.task_fields import (
     SHARED_INPUTS,
     TASK_INPUTS,
@@ -42,7 +42,7 @@ NEW_TASK_INPUT = record(
 NewTask = namedtuple("NewTask", "fields stage_id new_story")
 
 
-@tool(
+@Tool(
     title="Create tasks",
     access="write",
     areas=("tasks",),
@@ -67,7 +67,7 @@ def create_tasks(project: Project, tasks: list[dict], **shared_fields: str) -> s
 
     lines = []
     story_ids: dict[str, int] = {}
-    with project.start_change() as change:
+    with ChangeSet(project) as change:
         for plan in plans:
             if plan.new_story:
                 plan.fields["parentId"] = story_ids[plan.new_story]
@@ -81,7 +81,7 @@ def create_tasks(project: Project, tasks: list[dict], **shared_fields: str) -> s
     return change.report(*lines)
 
 
-@tool(
+@Tool(
     title="Duplicate a task",
     access="write",
     areas=("tasks",),
@@ -119,7 +119,7 @@ def duplicate_task(
         child_id: _plan_copy(project, read_item(project, "task", child_id))
         for child_id in child_ids
     }
-    with project.start_change() as change:
+    with ChangeSet(project) as change:
         copy = change.create("task", fields)
         copies = [copy, *_copy_children(change, copy["workItemId"], child_fields)]
     return change.report(*(f"Created {describe_task(project, new)}" for new in copies))
@@ -173,7 +173,8 @@ def _find_story(
     if request.get("is_story"):
         raise InvalidInputError("A story can't be part of another story.")
     story = normalize(request["story"])
-    if story in _titles_of_stories(earlier_plans):
+    new_stories = [plan.fields for plan in earlier_plans if plan.fields["isStory"]]
+    if any(story == normalize(fields["title"]) for fields in new_stories):
         return None, story
     number = story.lstrip("#")
     if not number.isdigit():
@@ -182,11 +183,6 @@ def _find_story(
             "or use the number of an existing story."
         )
     return int(number), None
-
-
-def _titles_of_stories(plans: list[NewTask]) -> set[str]:
-    """Return the titles of all stories that will be created."""
-    return {normalize(plan.fields["title"]) for plan in plans if plan.fields["isStory"]}
 
 
 def _default_importance_id(project: Project) -> int:
@@ -199,12 +195,9 @@ def _default_importance_id(project: Project) -> int:
 
 def _plan_copy(project: Project, task: dict) -> dict:
     """Return the fields for a copy of a task."""
-    path = f"{item_path(project, 'task', task['workItemId'])}/subtasks"
-    subtasks = read_subtasks(project.api, path)
-    return {
-        **fields_for_copy(project, task),
-        "subTasks": [subtask["title"] for subtask in subtasks],
-    }
+    subtasks = subtasks_of(project, task["workItemId"]).read()
+    titles = [subtask["title"] for subtask in subtasks]
+    return {**fields_for_copy(project, task), "subTasks": titles}
 
 
 def _copy_children(

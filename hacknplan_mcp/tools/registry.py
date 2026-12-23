@@ -1,4 +1,4 @@
-"""The list of tools. Every tool adds itself with the @tool decorator."""
+"""The list of tools. Every tool adds itself with the @Tool decorator."""
 
 from __future__ import annotations
 
@@ -14,31 +14,45 @@ TOOLS: dict[str, Tool] = {}
 
 
 class Tool:
-    """A function that Claude can call, and what Claude is told about it."""
+    """Turns a function into a tool that Claude can call.
+
+    The docstring of the function is what Claude reads about the tool, so it's written
+    for both of you. The function gets the project as its first argument, or the context
+    if 'needs_project' is off. The other arguments are the inputs by their name.
+
+    'access' is read, write or delete. 'areas' are areas from [permissions] in
+    config.ini. The tool is offered if one of them allows this kind of access.
+    """
 
     def __init__(
         self,
-        function: Callable,
         *,
         title: str,
-        access: str,
-        areas: tuple[str, ...],
-        schema: dict,
-        needs_project: bool,
-        only_adds: bool,
-        contacts_people: bool,
+        access: str = "read",
+        areas: tuple[str, ...] = (),
+        inputs: dict | None = None,
+        required: tuple[str, ...] = (),
+        needs_project: bool = True,
+        only_adds: bool = False,
+        contacts_people: bool = False,
     ) -> None:
-        """Take over the settings of the decorator."""
-        self.name = function.__name__
-        self.description = " ".join((function.__doc__ or "").split())
+        """Take over what is written behind @Tool."""
+        project_input = {"project": PROJECT_INPUT} if needs_project else {}
+        self.schema = record({**project_input, **(inputs or {})}, required)
         self.title = title
-        self.schema = schema
-        self._function = function
         self._access = access
         self._areas = areas
         self._needs_project = needs_project
         self._only_adds = only_adds
         self._contacts_people = contacts_people
+
+    def __call__(self, function: Callable) -> Callable:
+        """Take over the function below @Tool and add the tool to the list."""
+        self.name = function.__name__
+        self.description = " ".join((function.__doc__ or "").split())
+        self._function = function
+        TOOLS[self.name] = self
+        return function
 
     @property
     def is_read_only(self) -> bool:
@@ -75,45 +89,6 @@ class Tool:
             project = context.find_project(checked.pop("project", None))
             return self._function(project, **checked)
         return self._function(context, **checked)
-
-
-def tool(
-    *,
-    title: str,
-    access: str = "read",
-    areas: tuple[str, ...] = (),
-    inputs: dict | None = None,
-    required: tuple[str, ...] = (),
-    needs_project: bool = True,
-    only_adds: bool = False,
-    contacts_people: bool = False,
-) -> Callable:
-    """Turn a function into a tool.
-
-    The docstring of the function is what Claude reads about the tool, so it's written
-    for both of you. The function gets the project as its first argument, or the context
-    if 'needs_project' is off. The other arguments are the inputs by their name.
-
-    'access' is read, write or delete. 'areas' are areas from [permissions] in
-    config.ini. The tool is offered if one of them allows this kind of access.
-    """
-    properties = {"project": PROJECT_INPUT} if needs_project else {}
-    schema = record({**properties, **(inputs or {})}, required)
-
-    def register(function: Callable) -> Callable:
-        TOOLS[function.__name__] = Tool(
-            function,
-            title=title,
-            access=access,
-            areas=areas,
-            schema=schema,
-            needs_project=needs_project,
-            only_adds=only_adds,
-            contacts_people=contacts_people,
-        )
-        return function
-
-    return register
 
 
 def allowed_tools(settings: Settings) -> dict[str, Tool]:

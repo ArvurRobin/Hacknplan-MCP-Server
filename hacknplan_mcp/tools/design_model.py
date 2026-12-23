@@ -13,8 +13,8 @@ from hacknplan_mcp.schema import array, integer, record, string
 from hacknplan_mcp.text import join_parts, normalize
 from hacknplan_mcp.tools.attachments import describe_attachments
 from hacknplan_mcp.tools.comments import describe_comments
-from hacknplan_mcp.tools.details import DETAIL_INPUTS, translate_details
-from hacknplan_mcp.tools.registry import tool
+from hacknplan_mcp.tools.inputs import DESIGN_ELEMENT, DETAIL_INPUTS, translate_details
+from hacknplan_mcp.tools.registry import Tool
 
 MAX_ELEMENTS = 25
 MAX_SHOWN_TASKS = 200
@@ -24,7 +24,7 @@ ELEMENT_INPUT = record(
         "id": integer("Only for an existing element"),
         **DETAIL_INPUTS,
         "type": string("Design element type"),
-        "parent": string("Name, id or path like 'Weapons > Rifle'"),
+        "parent": DESIGN_ELEMENT,
     }
 )
 
@@ -33,10 +33,10 @@ ELEMENT_INPUT = record(
 ElementPlan = namedtuple("ElementPlan", "element_id fields new_parent")
 
 
-@tool(
+@Tool(
     title="Show design model",
     areas=("design_model",),
-    inputs={"element": string("Name, id or path like 'Weapons > Rifle'")},
+    inputs={"element": DESIGN_ELEMENT},
 )
 def get_design_model(project: Project, element: str = "") -> str:
     """Show the game design model as a tree with task counts.
@@ -61,7 +61,7 @@ def get_design_model(project: Project, element: str = "") -> str:
     return "\n".join(lines) or "The design model is empty."
 
 
-@tool(
+@Tool(
     title="Create or change design elements",
     access="write",
     areas=("design_model",),
@@ -82,7 +82,7 @@ def save_design_elements(project: Project, elements: list[dict]) -> str:
 
     lines = []
     new_ids: dict[str, int] = {}
-    with project.start_change() as change:
+    with ChangeSet(project) as change:
         for plan in plans:
             if plan.new_parent:
                 plan.fields["parentId"] = new_ids[plan.new_parent]
@@ -144,16 +144,12 @@ def _plan_element(
         fields["designElementTypeId"] = type_id
     if "parent" in element:
         parent = normalize(element["parent"])
-        if parent in _names_of_new_elements(earlier_plans):
+        new_elements = [plan for plan in earlier_plans if plan.element_id is None]
+        if any(parent == normalize(plan.fields["name"]) for plan in new_elements):
             return ElementPlan(element_id, fields, new_parent=parent)
         fields["parentId"] = project.design_element_id(element["parent"])
         _check_is_not_inside_itself(project, element_id, fields["parentId"])
     return ElementPlan(element_id, fields, new_parent=None)
-
-
-def _names_of_new_elements(plans: list[ElementPlan]) -> set[str]:
-    """Return the names of all elements that will be created."""
-    return {normalize(plan.fields["name"]) for plan in plans if plan.element_id is None}
 
 
 def _change_element(change: ChangeSet, plan: ElementPlan) -> str:

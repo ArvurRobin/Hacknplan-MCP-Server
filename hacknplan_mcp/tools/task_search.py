@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
-from collections.abc import Iterable
+import heapq
+import itertools
+from collections.abc import Callable
 
 from hacknplan_mcp.errors import InvalidInputError, NotFoundError
 from hacknplan_mcp.items import item_path, read_item
@@ -12,12 +14,13 @@ from hacknplan_mcp.schema import array, integer, string
 from hacknplan_mcp.text import format_date, join_parts
 from hacknplan_mcp.tools.attachments import describe_attachments
 from hacknplan_mcp.tools.comments import describe_comments
-from hacknplan_mcp.tools.registry import tool
+from hacknplan_mcp.tools.registry import Tool
 from hacknplan_mcp.tools.task_filter import (
     FILTER_INPUTS,
     MAX_SEARCHED_TASKS,
+    NEWEST_FIRST,
     TaskFilter,
-    last_changed_first,
+    last_change,
 )
 from hacknplan_mcp.tools.time_tracking import describe_time_entries
 
@@ -32,7 +35,7 @@ SORT_FIELDS = {
 }
 
 
-@tool(
+@Tool(
     title="Find tasks",
     areas=("tasks",),
     inputs={
@@ -50,33 +53,24 @@ def find_tasks(
     from top to bottom, stage by stage.
     """
     task_filter = TaskFilter(project, filters)
-    tasks: Iterable[dict]
-    if sort == "position":
-        tasks = _tasks_by_position(project, task_filter)
-    elif sort == "updated":
-        tasks = last_changed_first(project, task_filter.query)
+    wanted = limit + 1  # one more shows whether there are more
+    if sort == "updated":
+        found = heapq.nlargest(wanted, task_filter.find(**NEWEST_FIRST), last_change)
+    elif sort == "position":
+        if not task_filter.query.get("boardId"):
+            raise InvalidInputError("sort=position needs a board.")
+        found = heapq.nsmallest(wanted, task_filter.find(), _card_position(project))
     else:
-        tasks = project.tasks(
-            MAX_SEARCHED_TASKS,
-            **task_filter.query,
-            sortField=SORT_FIELDS[sort],
-            sortMode="asc",
-        )
+        order = {"sortField": SORT_FIELDS[sort], "sortMode": "asc"}
+        found = list(itertools.islice(task_filter.find(**order), wanted))
 
-    lines: list[str] = []
-    searched_tasks = 0
-    for task in tasks:
-        searched_tasks += 1
-        if not task_filter.matches(task):
-            continue
-        if len(lines) == limit:
-            lines.append(
-                f"There are more. Showing the first {limit}: narrow the search or "
-                "raise 'limit'."
-            )
-            break
-        lines.append(describe_task(project, task))
-    if searched_tasks == MAX_SEARCHED_TASKS:
+    lines = [describe_task(project, task) for task in found[:limit]]
+    if len(found) > limit:
+        lines.append(
+            f"There are more. Showing the first {limit}: narrow the search or "
+            "raise 'limit'."
+        )
+    elif task_filter.searched_tasks == MAX_SEARCHED_TASKS:
         lines.append(
             f"Only the first {MAX_SEARCHED_TASKS} tasks were searched. Narrow the "
             "search with a board or a stage."
@@ -84,7 +78,7 @@ def find_tasks(
     return "\n".join(lines) or "No tasks found."
 
 
-@tool(
+@Tool(
     title="Read tasks",
     areas=("tasks",),
     inputs={"ids": array(integer(), "Task numbers", max_items=10)},
@@ -107,18 +101,13 @@ def get_tasks(project: Project, ids: list[int]) -> str:
     return "\n\n---\n\n".join(descriptions)
 
 
-def _tasks_by_position(project: Project, task_filter: TaskFilter) -> list[dict]:
-    """Return the cards of a board in the order in which people see them."""
-    if not task_filter.query.get("boardId"):
-        raise InvalidInputError("sort=position needs a board.")
+def _card_position(project: Project) -> Callable[[dict], tuple[int, int]]:
+    """Return a function that says where people see a card: its column and its place."""
     stages = project.entries("stage")
     columns = {stage["stageId"]: number for number, stage in enumerate(stages)}
-    return sorted(
-        project.tasks(MAX_SEARCHED_TASKS, **task_filter.query),
-        key=lambda task: (
-            columns.get(task["stage"]["stageId"], len(columns)),
-            task.get("boardIndex") or 0,
-        ),
+    return lambda task: (
+        columns.get(task["stage"]["stageId"], len(columns)),
+        task.get("boardIndex") or 0,
     )
 
 

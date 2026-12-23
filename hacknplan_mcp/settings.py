@@ -5,7 +5,6 @@ from __future__ import annotations
 import configparser
 import os
 import re
-import urllib.parse
 
 from hacknplan_mcp.errors import InvalidInputError, SettingsError
 
@@ -163,9 +162,8 @@ class Settings:
     def _checked_api_url(self) -> str:
         """Return the address of the API. The key must never travel unencrypted."""
         api_url = self._text("hacknplan", "api_url", DEFAULT_API_URL).rstrip("/")
-        url = urllib.parse.urlsplit(api_url)
-        is_local_test = url.hostname in ("127.0.0.1", "localhost")
-        if url.scheme != "https" and not is_local_test:
+        is_local_test = re.match(r"http://(127\.0\.0\.1|localhost)(:\d+)?/", api_url)
+        if not api_url.startswith("https://") and not is_local_test:
             raise SettingsError("config.ini: api_url must start with https://")
         return api_url
 

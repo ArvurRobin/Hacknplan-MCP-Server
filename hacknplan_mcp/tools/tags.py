@@ -4,12 +4,13 @@ from __future__ import annotations
 
 import re
 
+from hacknplan_mcp.changes import ChangeSet
 from hacknplan_mcp.errors import InvalidInputError
 from hacknplan_mcp.items import read_item
 from hacknplan_mcp.project import Project
 from hacknplan_mcp.schema import array, record, string
 from hacknplan_mcp.text import normalize
-from hacknplan_mcp.tools.registry import tool
+from hacknplan_mcp.tools.registry import Tool
 
 MAX_TAGS = 25
 DEFAULT_COLOR = "#b3bac5"  # a neutral gray
@@ -23,7 +24,7 @@ TAG_INPUT = record(
 )
 
 
-@tool(
+@Tool(
     title="Create or change tags",
     access="write",
     areas=("tasks",),
@@ -42,7 +43,7 @@ def save_tags(project: Project, tags: list[dict]) -> str:
     _check_names_are_unique(project, plans)
 
     lines = []
-    with project.start_change() as change:
+    with ChangeSet(project) as change:
         for item, fields in plans:
             if item is None:
                 new_item = change.create("tag", {"color": DEFAULT_COLOR, **fields})
