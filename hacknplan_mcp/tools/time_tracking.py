@@ -49,35 +49,25 @@ def log_time(project: Project, entries: list[dict]) -> str:
     Another member or date isn't possible, but the comment can mention it.
     """
     # Everything is checked first, so that a typo doesn't leave half of the work done
-    tasks: dict[int, dict] = {}
-    old_values: dict[int, float] = {}
     for entry in entries:
-        task_id = entry["task"]
-        if entry["value"] == 0:
-            raise InvalidInputError("The value of an entry must be more than 0.")
-        if task_id not in tasks:
-            tasks[task_id] = read_item(project, "task", task_id)
-        if "entry" in entry:
-            if "comment" in entry:
-                raise InvalidInputError("Only the value of an entry can be corrected.")
-            path = f"{_entries_path(project, task_id)}/{entry['entry']}"
-            old_values[entry["entry"]] = _read_value(project, path)
+        _check_entry(entry)
+    task_ids = dict.fromkeys(entry["task"] for entry in entries)
+    tasks = {task_id: read_item(project, "task", task_id) for task_id in task_ids}
+    old_values = [_read_old_value(project, entry) for entry in entries]
 
     logged = {task_id: task.get("loggedCost") or 0 for task_id, task in tasks.items()}
     lines = []
     with ChangeSet(project) as change:
-        for entry in entries:
+        for entry, old_value in zip(entries, old_values):
             task = tasks[entry["task"]]
             if "entry" in entry:
-                old_value = old_values[entry["entry"]]
                 text = _correct_entry(change, task, entry, old_value)
-                logged[entry["task"]] -= old_value
             else:
                 text = _add_entry(change, task, entry)
-            logged[entry["task"]] += entry["value"]
+            logged[entry["task"]] += entry["value"] - old_value
             lines.append(
                 f"{text}. Logged so far: {format_amount(logged[entry['task']])} of "
-                f"{format_amount(task.get('estimatedCost'))} {project.unit}"
+                f"{project.effort(task.get('estimatedCost'))}"
             )
     return change.report(*lines)
 
@@ -120,12 +110,7 @@ def get_time_entries(
         return "No logged time found."
     found.sort(key=lambda pair: pair[1]["creationDate"], reverse=True)
 
-    totals: Counter[str] = Counter()
-    for _, entry in found:
-        totals[author_of(entry)["username"]] += entry["value"]
-    lines = [f"Total: {format_amount(sum(totals.values()))} {project.unit}"]
-    for name, total in totals.most_common():
-        lines.append(f"- {name}: {format_amount(total)} {project.unit}")
+    lines = _describe_totals(project, [entry for _, entry in found])
     lines.append("Entries, the latest first:")
     for task, entry in found[:SHOWN_ENTRIES]:
         lines.append(f"{_describe_entry(project, entry)} | {item_label('task', task)}")
@@ -141,7 +126,7 @@ def get_time_entries(
 
 def read_time_entries(project: Project, task_id: int) -> list[dict]:
     """Return the logged time of a task, the oldest entry first."""
-    entries = project.api.get_list(_entries_path(project, task_id))
+    entries = project.api.get_list(item_path(project, "task", task_id, "worklogs"))
     return sorted(entries, key=lambda entry: entry["creationDate"])
 
 
@@ -151,11 +136,38 @@ def describe_time_entries(project: Project, task_id: int) -> list[str]:
     return [_describe_entry(project, entry) for entry in entries]
 
 
+def _describe_totals(project: Project, entries: list[dict]) -> list[str]:
+    """List how much everybody has logged, the busiest member first."""
+    totals: Counter[str] = Counter()
+    for entry in entries:
+        totals[author_of(entry)["username"]] += entry["value"]
+    lines = [f"Total: {project.effort(sum(totals.values()))}"]
+    for name, total in totals.most_common():
+        lines.append(f"- {name}: {project.effort(total)}")
+    return lines
+
+
+def _check_entry(entry: dict) -> None:
+    """Refuse what Hack'n'Plan can't do."""
+    if entry["value"] == 0:
+        raise InvalidInputError("The value of an entry must be more than 0.")
+    if "entry" in entry and "comment" in entry:
+        raise InvalidInputError("Only the value of an entry can be corrected.")
+
+
+def _read_old_value(project: Project, entry: dict) -> float:
+    """Return the value that an entry has now. It's 0 for a new entry."""
+    if "entry" not in entry:
+        return 0
+    path = item_path(project, "task", entry["task"], "worklogs", entry["entry"])
+    return _read_value(project, path)
+
+
 def _describe_entry(project: Project, entry: dict) -> str:
     """Describe an entry in one line."""
     return "- " + join_parts(
         author_and_date(entry),
-        f"{format_amount(entry['value'])} {project.unit}",
+        project.effort(entry["value"]),
         entry.get("comment"),
         f"id {entry['workLogId']}",
     )
@@ -171,14 +183,16 @@ def _tasks_with_time(project: Project, places: dict) -> list[dict]:
 def _add_entry(change: ChangeSet, task: dict, entry: dict) -> str:
     """Log time on a task."""
     project = change.project
-    path = _entries_path(project, entry["task"])
+    path = item_path(project, "task", entry["task"], "worklogs")
     body = {"value": entry["value"]}
     if entry.get("comment"):
         body["comment"] = entry["comment"]
     entry_id = project.api.post(path, body)["workLogId"]
 
-    amount = f"{format_amount(entry['value'])} {project.unit}"
-    text = f"Logged {amount} on {item_label('task', task)} (entry {entry_id})"
+    text = (
+        f"Logged {project.effort(entry['value'])} on {item_label('task', task)} "
+        f"(entry {entry_id})"
+    )
     undo_step = {"call": "DELETE", "path": f"{path}/{entry_id}"}
     change.record(f"task {entry['task']}", text, undo_step)
     return text
@@ -187,20 +201,15 @@ def _add_entry(change: ChangeSet, task: dict, entry: dict) -> str:
 def _correct_entry(change: ChangeSet, task: dict, entry: dict, old_value: float) -> str:
     """Change the value of an existing entry."""
     project = change.project
-    path = f"{_entries_path(project, entry['task'])}/{entry['entry']}"
+    path = item_path(project, "task", entry["task"], "worklogs", entry["entry"])
     text = (
         f"Changed entry {entry['entry']} on {item_label('task', task)} from "
-        f"{format_amount(old_value)} to {format_amount(entry['value'])} {project.unit}"
+        f"{format_amount(old_value)} to {project.effort(entry['value'])}"
     )
     project.api.put(path, entry["value"])
     undo_step = {"time_entry": path, "old": old_value, "new": entry["value"]}
     change.record(f"task {entry['task']}", text, undo_step)
     return text
-
-
-def _entries_path(project: Project, task_id: int) -> str:
-    """Return the address of the logged time of a task."""
-    return f"{item_path(project, 'task', task_id)}/worklogs"
 
 
 def _read_value(project: Project, entry_path: str) -> float:

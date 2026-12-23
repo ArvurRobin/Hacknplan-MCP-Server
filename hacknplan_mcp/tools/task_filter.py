@@ -76,8 +76,7 @@ class TaskFilter:
 
         They are read page by page. A task that doesn't fit is forgotten immediately.
         """
-        tasks = self._project.tasks(MAX_SEARCHED_TASKS, **self.query, **order)
-        for task in tasks:
+        for task in self._project.tasks(MAX_SEARCHED_TASKS, **self.query, **order):
             self.searched_tasks += 1
             if self._matches(task):
                 yield task
@@ -88,12 +87,13 @@ class TaskFilter:
             return False
         if self._tag_id and not _has_tag(task, self._tag_id):
             return False
-        due_date = format_date(task.get("dueDate")) if self._due_before else ""
-        if self._due_before and not "" < due_date <= self._due_before:
-            return False  # tasks without a due date never match
-        if not self._updated_since:
-            return True
-        return format_date(last_change(task)) >= self._updated_since
+        if self._due_before:
+            due_date = format_date(task.get("dueDate"))
+            if not due_date or due_date > self._due_before:
+                return False
+        if self._updated_since:
+            return format_date(last_change(task)) >= self._updated_since
+        return True
 
 
 def last_change(task: dict) -> str:

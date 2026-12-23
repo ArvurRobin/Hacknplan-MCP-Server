@@ -12,7 +12,7 @@ DesignElement = namedtuple(
 )
 
 
-def build_design_tree(answer: object) -> list[DesignElement]:
+def build_design_tree(answer: list | dict | None) -> list[DesignElement]:
     """Turn the design model into a list in which children follow their parent.
 
     The API reference doesn't say whether elements contain their children or only point

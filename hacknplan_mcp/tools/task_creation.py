@@ -46,10 +46,7 @@ NewTask = namedtuple("NewTask", "fields stage_id new_story")
     title="Create tasks",
     access="write",
     areas=("tasks",),
-    inputs={
-        **SHARED_INPUTS,
-        "tasks": array(NEW_TASK_INPUT, max_items=MAX_NEW_TASKS),
-    },
+    inputs={**SHARED_INPUTS, "tasks": array(NEW_TASK_INPUT, max_items=MAX_NEW_TASKS)},
     required=("tasks",),
     only_adds=True,
 )
@@ -207,23 +204,17 @@ def _copy_children(
 
     If they depend on each other, the copies have to depend on the copies.
     """
-    api = change.project.api
-    copies = {}
+    copies = {}  # the number of the original -> its copy
     for old_id, fields in child_fields.items():
-        copy_fields = {
-            **fields,
-            "parentId": story_id,
-            "dependencyIds": [
-                task_id
-                for task_id in fields["dependencyIds"]
-                if task_id not in child_fields
-            ],
-        }
+        dependencies = fields["dependencyIds"]
+        others = [task_id for task_id in dependencies if task_id not in child_fields]
+        copy_fields = {**fields, "parentId": story_id, "dependencyIds": others}
         copies[old_id] = change.create("task", copy_fields)
 
     for old_id, fields in child_fields.items():
-        path = item_path(change.project, "task", copies[old_id]["workItemId"])
+        copy_id = copies[old_id]["workItemId"]
+        path = item_path(change.project, "task", copy_id, "dependencies")
         for task_id in fields["dependencyIds"]:
             if task_id in copies:
-                api.post(f"{path}/dependencies", copies[task_id]["workItemId"])
+                change.project.api.post(path, copies[task_id]["workItemId"])
     return list(copies.values())

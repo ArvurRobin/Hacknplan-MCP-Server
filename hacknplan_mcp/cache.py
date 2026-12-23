@@ -5,6 +5,8 @@ from __future__ import annotations
 import time
 from collections.abc import Callable, Hashable
 
+from hacknplan_mcp.type_hints import Any
+
 LIFETIME = 300  # seconds
 
 
@@ -16,14 +18,15 @@ class ExpiringCache:
 
     def __init__(self) -> None:
         """Start with an empty cache."""
-        self._entries: dict = {}
+        self._entries: dict[Hashable, tuple[float, Any]] = {}  # when loaded, value
 
-    def get(self, key: Hashable, load: Callable):
+    def get(self, key: Hashable, load: Callable[[], Any]) -> Any:
         """Return the value for a key. If it's missing or too old, load it."""
-        entry = self._entries.get(key)
-        if entry is None or time.monotonic() - entry[0] > LIFETIME:
-            entry = self._entries[key] = (time.monotonic(), load())
-        return entry[1]
+        loaded_at, value = self._entries.get(key, (float("-inf"), None))
+        if time.monotonic() - loaded_at > LIFETIME:
+            value = load()
+            self._entries[key] = (time.monotonic(), value)
+        return value
 
     def forget(self, *keys: Hashable) -> None:
         """Drop single values because they changed."""

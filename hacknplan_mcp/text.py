@@ -5,6 +5,7 @@ from __future__ import annotations
 import datetime
 
 from hacknplan_mcp.errors import InvalidInputError
+from hacknplan_mcp.type_hints import Any
 
 
 def normalize(text: object) -> str:
@@ -13,12 +14,25 @@ def normalize(text: object) -> str:
 
 
 def join_parts(*parts: object, separator: str = " | ") -> str:
-    """Join all parts that aren't empty."""
+    """Join all parts that aren't empty: 'Rifle | Weapon | due 2027-01-31'."""
     return separator.join(str(part) for part in parts if part)
 
 
-def nested(item: dict, key: str, field: str):
-    """Return item[key][field], or None if a part of it is missing."""
+def labeled(label: str, value: object) -> str:
+    """Put a label in front of a value, or return an empty text without a value."""
+    return f"{label}{value}" if value else ""
+
+
+def summarize_changes(name: str, notes: list[str]) -> str:
+    """Say in one line what has changed: 'Sprint 1 (id 3): name: Sprint 2, closed'."""
+    return f"{name}: {', '.join(notes) or 'nothing to change'}"
+
+
+def nested(item: dict, key: str, field: str) -> Any:
+    """Return item[key][field], or None if a part of it is missing.
+
+    Hack'n'Plan nests what belongs to an item: {"stage": {"stageId": 1, "name": ...}}.
+    """
     return (item.get(key) or {}).get(field)
 
 
@@ -63,4 +77,6 @@ def format_period(item: dict) -> str:
     """Describe the start and due date of an item, or return an empty text."""
     start = format_date(item.get("startDate"))
     due = format_date(item.get("dueDate"))
-    return f"{start or '...'} to {due or '...'}" if start or due else ""
+    if not (start or due):
+        return ""
+    return f"{start or '...'} to {due or '...'}"

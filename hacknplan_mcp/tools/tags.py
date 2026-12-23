@@ -9,7 +9,8 @@ from hacknplan_mcp.errors import InvalidInputError
 from hacknplan_mcp.items import read_item
 from hacknplan_mcp.project import Project
 from hacknplan_mcp.schema import array, record, string
-from hacknplan_mcp.text import normalize
+from hacknplan_mcp.text import summarize_changes
+from hacknplan_mcp.tools.inputs import check_name_is_free
 from hacknplan_mcp.tools.registry import Tool
 
 MAX_TAGS = 25
@@ -50,8 +51,8 @@ def save_tags(project: Project, tags: list[dict]) -> str:
                 lines.append(f"Created {new_item['name']} (id {new_item['tagId']})")
             else:
                 notes = change.update("tag", item, fields)
-                result = ", ".join(notes) or "nothing to change"
-                lines.append(f"{item['name']} (id {item['tagId']}): {result}")
+                title = f"{item['name']} (id {item['tagId']})"
+                lines.append(summarize_changes(title, notes))
     return change.report(*lines)
 
 
@@ -88,17 +89,12 @@ def _check_names_are_unique(
     if len(set(changed_ids)) < len(changed_ids):
         raise InvalidInputError("A tag is listed twice. Put its changes in one entry.")
 
-    # The names at the time when a tag gets its turn. Earlier ones may be renamed already
-    names = [normalize(tag["name"]) for tag in project.entries("tag")]
+    # The names as they are when a tag gets its turn. Earlier ones can be renamed then
+    names = [tag["name"] for tag in project.entries("tag")]
     for item, fields in plans:
         if "name" not in fields:
             continue
         if item is not None:
-            names.remove(normalize(item["name"]))
-        new_name = normalize(fields["name"])
-        if new_name in names:
-            raise InvalidInputError(
-                f"There is already a tag called '{fields['name']}'. "
-                "To change it, name it as 'tag'."
-            )
-        names.append(new_name)
+            names.remove(item["name"])
+        check_name_is_free("tag", fields["name"], names)
+        names.append(fields["name"])

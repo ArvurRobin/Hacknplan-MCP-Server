@@ -1,7 +1,22 @@
 """Takes recorded steps back.
 
-Every step in the undo log has a type, and there is one function for each type. Most of
-these functions are next to the code that makes the change, for example in comments.py.
+A step is a dictionary in the undo log. Its first key names its type, and there is one
+function for each type, marked with @undoes. Most of these functions are next to the
+code that makes the change:
+
+    call              send this request                       (here)
+    set               write the old values of an item back    (here)
+    subtask           put the old title or state back         (tools/subtasks.py)
+    deleted_subtask   create the subtask again                (tools/subtasks.py)
+    subtask_order     restore the order                       (tools/subtasks.py)
+    card_order        restore the order                       (tools/cards.py)
+    comment           put the old text back                   (tools/comments.py)
+    time_entry        put the old value back                  (tools/time_tracking.py)
+    closed            close or reopen a board or milestone    (tools/planning.py)
+    default_board     choose the old default board again      (tools/planning.py)
+    deleted_item      create the item again                   (tools/deletion.py)
+
+Steps of older versions stay in the log, so their keys must not be renamed.
 """
 
 from __future__ import annotations
@@ -44,7 +59,14 @@ def take_back(project: Project, entry: dict) -> list[str]:
 
 
 def restore_value(current: object, step: dict, write: Callable, text: str) -> str:
-    """Write the old value back, unless somebody has changed it since."""
+    """Write the old value back, unless somebody has changed it since.
+
+    Args:
+        current: The value as it is now.
+        step: The step from the undo log, with the "old" and the "new" value.
+        write: A function that saves the value it gets.
+        text: What the change was, in words.
+    """
     if current != step["new"]:
         return f"Left alone because it was changed since: {text}"
     write(step["old"])
@@ -82,11 +104,8 @@ def _restore_fields(project: Project, step: dict, _text: str) -> str:
     if restored:
         write_fields(project, kind, step["id"], restored)
     label = item_label(kind, item)
-    result = (
-        f"{label[0].upper()}{label[1:]}: {', '.join(notes) or 'nothing to restore'}"
-    )
+    result = ", ".join(notes) or "nothing to restore"
     if changed_since:
-        result += (
-            f". Left alone because it was changed since: {', '.join(changed_since)}"
-        )
-    return result
+        fields = ", ".join(changed_since)
+        result += f". Left alone because it was changed since: {fields}"
+    return f"{label[0].upper()}{label[1:]}: {result}"

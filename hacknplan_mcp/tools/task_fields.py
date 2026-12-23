@@ -8,6 +8,7 @@ from hacknplan_mcp.project import Project
 from hacknplan_mcp.schema import number, string
 from hacknplan_mcp.text import normalize, parse_date
 from hacknplan_mcp.tools.inputs import DATE, DESIGN_ELEMENT
+from hacknplan_mcp.type_hints import Any
 
 # Fields that many tasks often have in common
 SHARED_INPUTS = {
@@ -40,6 +41,14 @@ FIELD_NAMES = {
     "design_element": "designElementId",
 }
 
+# Inputs that are the name of something, and what kind of thing it is
+KINDS_OF_INPUTS = {
+    "stage": "stage",
+    "category": "category",
+    "milestone": "milestone",
+    "importance": "importance level",
+}
+
 # What Hack'n'Plan calls the category that all user stories have
 STORY_CATEGORIES = ("user story", "user stories")
 
@@ -61,20 +70,18 @@ def translate_fields(project: Project, request: dict) -> dict:
     }
 
 
-def translate_value(project: Project, name: str, value):
+def translate_value(project: Project, name: str, value: Any) -> Any:
     """Translate one input: names into ids, and dates into timestamps."""
+    if name in KINDS_OF_INPUTS:
+        return project.id_of(KINDS_OF_INPUTS[name], value)
     if name in ("start_date", "due_date"):
         return parse_date(value)
     if name == "board":
         return project.board_id(value)
     if name == "design_element":
         return project.design_element_id(value)
-    if name == "importance":
-        return project.id_of("importance level", value)
     if name == "assigned_to":
         return project.member_id(value)
-    if name in ("stage", "category", "milestone"):
-        return project.id_of(name, value)
     return value
 
 
@@ -84,14 +91,11 @@ def fields_for_copy(project: Project, task: dict) -> dict:
     for name in ASSIGNED_BY_HACKNPLAN:
         del fields[name]
     fields["tagIds"] = [tag["tagId"] for tag in task.get("tags") or []]
-    fields["assignedUserIds"] = [
-        member["user"]["id"] for member in task.get("assignedUsers") or []
-    ]
-    path = f"{item_path(project, 'task', task['workItemId'])}/dependencies"
-    fields["dependencyIds"] = [
-        dependency["workItem"]["workItemId"]
-        for dependency in project.api.get_list(path)
-    ]
+    members = task.get("assignedUsers") or []
+    fields["assignedUserIds"] = [member["user"]["id"] for member in members]
+    path = item_path(project, "task", task["workItemId"], "dependencies")
+    required_tasks = [entry["workItem"] for entry in project.api.get_list(path)]
+    fields["dependencyIds"] = [required["workItemId"] for required in required_tasks]
     return fields
 
 

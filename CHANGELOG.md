@@ -1,5 +1,32 @@
 # Changelog
 
+## 1.4.1 (2026-12-23)
+
+This version makes the code easier to read and understand. The tools, their descriptions and their answers are the same as before. `config.ini` doesn't need any changes, and older changes can still be undone.
+
+### Easier to follow
+
+- **Long functions are split into named steps**, for example sending a request, reading an HTTP answer, logging time, and checking whether something may be deleted.
+- **Fewer tricks.** Short but cryptic expressions were replaced by plain conditions or by small functions whose names say what they do.
+- **Less repetition.** What several files did in their own way now exists once: building addresses, checking for duplicate names, writing amounts with their unit, summarizing what has changed.
+
+### Better documentation
+
+- **README:** "Reading the code" now explains the words that appear everywhere in the code, and follows one request from Claude through all files.
+- **Comments:** constants say their unit and why they have this value. The central functions describe their arguments, some with examples.
+- **`undo.py`** lists every type of step that can be taken back, and the file in which that happens.
+
+### Python best practices
+
+- **Type hints everywhere.** Every function says what it takes and what it returns. The type checker mypy finds no mistakes.
+- **Style rules are part of the project.** `pyproject.toml` has the settings for Black and Ruff, which check formatting, names, descriptions, imports and the size of functions. The server itself still needs nothing but Python.
+
+### Size and speed
+
+- The same as 1.4.0 within the accuracy of the measurements. The type hints and descriptions take about 20 KB of memory.
+- The number of lines of code is practically the same (4,499 instead of 4,500), although the type hints are new.
+- Correcting a time entry with an invalid value is refused right away, without asking Hack'n'Plan first.
+
 ## 1.4.0 (2026-12-23)
 
 This version is about speed. The tools and their answers are the same as before.

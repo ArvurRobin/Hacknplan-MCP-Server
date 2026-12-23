@@ -5,6 +5,8 @@ Whole projects can't be deleted. There is no code for it.
 
 from __future__ import annotations
 
+from collections.abc import Callable
+
 from hacknplan_mcp.changes import ChangeSet
 from hacknplan_mcp.errors import ApiError, InvalidInputError
 from hacknplan_mcp.items import (
@@ -20,7 +22,7 @@ from hacknplan_mcp.items import (
 from hacknplan_mcp.project import Project
 from hacknplan_mcp.rendering import author_and_date
 from hacknplan_mcp.schema import boolean, integer, string
-from hacknplan_mcp.text import nested
+from hacknplan_mcp.text import labeled, nested
 from hacknplan_mcp.tools.attachments import read_attachments
 from hacknplan_mcp.tools.comments import MAX_COMMENT_LENGTH, read_comments
 from hacknplan_mcp.tools.planning import set_default_board
@@ -30,6 +32,14 @@ from hacknplan_mcp.tools.task_fields import fields_for_copy
 from hacknplan_mcp.tools.task_filter import tasks_with_tag
 from hacknplan_mcp.tools.time_tracking import read_time_entries
 from hacknplan_mcp.undo import undoes
+
+# How to find the tasks inside of an item. Tags are missing here on purpose, because a
+# task doesn't disappear when it loses its tag
+TASK_FILTERS = {
+    "task": "parentStoryId",
+    "board": "boardId",
+    "design element": "designElementId",
+}
 
 
 @Tool(
@@ -73,37 +83,24 @@ def delete_item(
 
 def _check_is_empty(project: Project, kind: str, item: dict) -> None:
     """Make sure that nothing else disappears together with the item."""
-    item_id = id_of_item(kind, item)
-    if kind == "tag":  # tasks stay when they lose a tag
-        return
-    if kind == "milestone":
-        boards = [
-            board["name"]
-            for board in project.entries("board")
-            if board.get("milestoneId") == item_id
-        ]
-        if boards:
-            raise InvalidInputError(
-                f"{item['name']} still has boards: {', '.join(boards)}. Move or delete "
-                "them first."
-            )
-        return
+    contents = _describe_what_is_inside(project, kind, item)
+    if contents:
+        raise InvalidInputError(f"{contents}. Move or delete them first.")
 
-    if kind == "design element" and any(
-        element.parent_id == item_id for element in project.design_elements()
-    ):
-        raise InvalidInputError(
-            f"{item['name']} contains other design elements. Move or delete them first."
-        )
-    filters = {
-        "task": "parentStoryId",
-        "board": "boardId",
-        "design element": "designElementId",
-    }
-    if any(project.tasks(1, **{filters[kind]: item_id})):
-        raise InvalidInputError(
-            f"{item_label(kind, item)} still has tasks. Move or delete them first."
-        )
+
+def _describe_what_is_inside(project: Project, kind: str, item: dict) -> str:
+    """Say what an item contains, or return an empty text if it's empty."""
+    item_id = id_of_item(kind, item)
+    if kind == "milestone":
+        names = ", ".join(board["name"] for board in project.boards_of(item_id))
+        return labeled(f"{item['name']} still has boards: ", names)
+    if kind == "design element":
+        parent_ids = {element.parent_id for element in project.design_elements()}
+        if item_id in parent_ids:
+            return f"{item['name']} contains other design elements"
+    if kind in TASK_FILTERS and any(project.tasks(1, **{TASK_FILTERS[kind]: item_id})):
+        return f"{item_label(kind, item)} still has tasks"
+    return ""
 
 
 def _check_has_no_attachments(project: Project, kind: str, item: dict) -> None:
@@ -124,8 +121,8 @@ def _take_snapshot(project: Project, kind: str, item: dict) -> dict:
     today's date. So their text mentions who wrote them and when.
     """
     item_id = id_of_item(kind, item)
-    # The first key names the undo function
-    snapshot = {"deleted_item": kind, "fields": current_fields(project, kind, item)}
+    fields = current_fields(project, kind, item)
+    snapshot: dict = {"deleted_item": kind, "fields": fields}  # see undo.py
     if kind == "task":
         snapshot.update(_take_task_snapshot(project, item))
     elif kind == "tag":
@@ -148,14 +145,12 @@ def _take_task_snapshot(project: Project, task: dict) -> dict:
     subtasks = subtasks_of(project, task_id).read()
     fields = fields_for_copy(project, task)
     fields["subTasks"] = [subtask["title"] for subtask in subtasks]
+    # Their positions, because the new subtasks will have other ids
+    finished = [i for i, subtask in enumerate(subtasks) if subtask["isCompleted"]]
     return {
         "fields": fields,
         "stage_id": nested(task, "stage", "stageId"),
-        "finished_subtasks": [
-            position
-            for position, subtask in enumerate(subtasks)
-            if subtask["isCompleted"]
-        ],
+        "finished_subtasks": finished,
         "time_entries": [
             {
                 "value": entry["value"],
@@ -210,7 +205,7 @@ class ItemRestorer:
         for comment in self._snapshot.get("comments", []):
             self._try("a comment", self._add_comment, path, comment)
         for task_id in self._snapshot.get("tagged_tasks", []):
-            tag_list = f"{item_path(project, 'task', task_id)}/tags"
+            tag_list = item_path(project, "task", task_id, "tags")
             self._try(f"task #{task_id}", project.api.post, tag_list, item["tagId"])
         if self._snapshot.get("is_closed"):
             self._try("the status", set_closed, project, kind, item, True)
@@ -222,10 +217,10 @@ class ItemRestorer:
             result += f". Not restored: {'; '.join(self._problems)}"
         return result
 
-    def _try(self, part: str, restore_part, *arguments) -> None:
+    def _try(self, part: str, restore: Callable, *arguments: object) -> None:
         """Restore one part and remember if it didn't work."""
         try:
-            restore_part(*arguments)
+            restore(*arguments)
         except ApiError as error:
             self._problems.append(f"{part} ({error})")
 
@@ -234,7 +229,7 @@ class ItemRestorer:
         subtasks = subtasks_of(self._project, task_id)
         ids = [subtask["subTaskId"] for subtask in subtasks.read()]
         for position in self._snapshot["finished_subtasks"]:
-            subtasks.change(ids[position], "isCompleted", True)
+            subtasks.set_field(ids[position], "isCompleted", True)
 
     def _add_comment(self, path: str, comment: str) -> None:
         """Write a comment again. With the author it can be too long for one."""

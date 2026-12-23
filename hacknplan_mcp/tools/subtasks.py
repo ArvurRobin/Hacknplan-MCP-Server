@@ -6,25 +6,26 @@ from collections import namedtuple
 
 from hacknplan_mcp.changes import ChangeSet
 from hacknplan_mcp.errors import ApiError, InvalidInputError
-from hacknplan_mcp.items import item_label, item_path
+from hacknplan_mcp.items import item_path
 from hacknplan_mcp.matching import find_match
 from hacknplan_mcp.ordering import Position, SortableList, complete_order
 from hacknplan_mcp.project import Project
 from hacknplan_mcp.schema import array, record, string
 from hacknplan_mcp.undo import restore_value, undoes
 
+SUBTASK = string("Title or id")
 SUBTASK_INPUTS = {
     "add_subtasks": array(string()),
-    "check_subtasks": array(string("Title or id")),
-    "uncheck_subtasks": array(string("Title or id")),
+    "check_subtasks": array(SUBTASK),
+    "uncheck_subtasks": array(SUBTASK),
     "rename_subtasks": array(
         record(
-            {"subtask": string("Title or id"), "title": string("New title")},
+            {"subtask": SUBTASK, "title": string("New title")},
             required=("subtask", "title"),
         )
     ),
-    "delete_subtasks": array(string("Title or id")),
-    "order_subtasks": array(string("Title or id"), "From the top, the others follow"),
+    "delete_subtasks": array(SUBTASK),
+    "order_subtasks": array(SUBTASK, "From the top, the others follow"),
 }
 
 # A new title for a subtask, or a new state
@@ -51,13 +52,13 @@ class SubtaskList(SortableList):
             for subtask in self.read()
         ]
 
-    def change(self, subtask_id: int, field: str, value: object) -> None:
+    def set_field(self, subtask_id: int, field: str, value: object) -> None:
         """Change the title, the state or the index of a subtask."""
         self._api.patch(f"{self.path}/{subtask_id}", {field: value})
 
     def move(self, subtask_id: int, index: int) -> None:
         """Give a subtask a new index."""
-        self.change(subtask_id, "index", index)
+        self.set_field(subtask_id, "index", index)
 
     def add(self, title: str) -> dict:
         """Create a subtask at the end of the list and return it.
@@ -83,11 +84,10 @@ class SubtaskChanges:
     def __init__(self, project: Project, task: dict, request: dict) -> None:
         """Look up the subtasks that the request mentions."""
         self._api = project.api
-        self._item = f"task {task['workItemId']}"
-        self._label = item_label("task", task)
+        self._task = task
         self._list = subtasks_of(project, task["workItemId"])
 
-        self._subtasks: dict[int, dict] = {}
+        self._subtasks: dict[int, dict] = {}  # by id, in their order
         if any(request.get(name) for name in SUBTASK_INPUTS):
             self._subtasks = {entry["subTaskId"]: entry for entry in self._list.read()}
         deletions = [self._find(name) for name in request.get("delete_subtasks", [])]
@@ -161,14 +161,14 @@ class SubtaskChanges:
             note = f"subtask '{subtask['title']}' "
             note += "checked" if edit.value else "unchecked"
 
-        self._list.change(edit.subtask_id, edit.field, edit.value)
+        self._list.set_field(edit.subtask_id, edit.field, edit.value)
         undo_step = {
             "subtask": f"{self._list.path}/{edit.subtask_id}",
             "field": edit.field,
             "old": old_value,
             "new": edit.value,
         }
-        change.record(self._item, f"{self._label}: {note}", undo_step)
+        change.record_note("task", self._task, note, undo_step)
         subtask[edit.field] = edit.value
         return [note]
 
@@ -184,18 +184,15 @@ class SubtaskChanges:
             "is_done": subtask["isCompleted"],
             "position": position,
         }
-        change.record(self._item, f"{self._label}: {note}", undo_step)
+        change.record_note("task", self._task, note, undo_step)
         return note
 
     def _add(self, change: ChangeSet, title: str) -> int:
         """Add a subtask at the end and return its id."""
         subtask = self._list.add(title)
         subtask_id = subtask["subTaskId"]
-        change.record(
-            self._item,
-            f"{self._label}: subtask '{title}' added",
-            {"call": "DELETE", "path": f"{self._list.path}/{subtask_id}"},
-        )
+        undo_step = {"call": "DELETE", "path": f"{self._list.path}/{subtask_id}"}
+        change.record_note("task", self._task, f"subtask '{title}' added", undo_step)
         self._subtasks[subtask_id] = subtask
         return subtask_id
 
@@ -209,17 +206,19 @@ class SubtaskChanges:
         if new_order == old_order:
             return []
         self._list.reorder(new_order)
-        change.record(
-            self._item,
-            f"{self._label}: subtasks reordered",
-            {"subtask_order": self._list.path, "old": old_order, "new": new_order},
-        )
-        return ["subtasks reordered"]
+        note = "subtasks reordered"
+        undo_step = {
+            "subtask_order": self._list.path,
+            "old": old_order,
+            "new": new_order,
+        }
+        change.record_note("task", self._task, note, undo_step)
+        return [note]
 
 
 def subtasks_of(project: Project, task_id: int) -> SubtaskList:
     """Return the list with the subtasks of a task."""
-    return SubtaskList(project, f"{item_path(project, 'task', task_id)}/subtasks")
+    return SubtaskList(project, item_path(project, "task", task_id, "subtasks"))
 
 
 @undoes("subtask")
@@ -245,7 +244,7 @@ def _recreate_subtask(project: Project, step: dict, text: str) -> str:
     order = [position.entry_id for position in subtasks.read_positions()]
     subtask_id = subtasks.add(step["title"])["subTaskId"]
     if step["is_done"]:
-        subtasks.change(subtask_id, "isCompleted", True)
+        subtasks.set_field(subtask_id, "isCompleted", True)
     order.insert(step["position"], subtask_id)
     subtasks.reorder(order)
     return f"Taken back: {text}"

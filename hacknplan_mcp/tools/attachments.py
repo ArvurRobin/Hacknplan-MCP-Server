@@ -69,7 +69,7 @@ def read_attachment(
 
 def read_attachments(project: Project, kind: str, item_id: int) -> list[dict]:
     """Return what is attached to an item, without the contents."""
-    path = f"{item_path(project, kind, item_id)}/attachments"
+    path = item_path(project, kind, item_id, "attachments")
     return list(project.api.iterate_list(path, MAX_ATTACHMENTS))
 
 
