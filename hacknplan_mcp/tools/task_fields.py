@@ -1,0 +1,94 @@
+"""Translates the fields of a task between Claude and Hack'n'Plan."""
+
+from __future__ import annotations
+
+from hacknplan_mcp.errors import InvalidInputError
+from hacknplan_mcp.items import current_fields, item_path
+from hacknplan_mcp.project import Project
+from hacknplan_mcp.schema import number, string
+from hacknplan_mcp.text import parse_date
+
+# Fields that many tasks often have in common
+SHARED_INPUTS = {
+    "board": string("Name, id or 'backlog'"),
+    "stage": string(),
+    "category": string(),
+    "importance": string(),
+    "design_element": string("Name, id or path like 'Weapons > Rifle'"),
+}
+TASK_INPUTS = {
+    "title": string(),
+    "description": string("Markdown"),
+    **SHARED_INPUTS,
+    "estimate": number("In the project's unit (hours or points)"),
+    "start_date": string("YYYY-MM-DD"),
+    "due_date": string("YYYY-MM-DD"),
+}
+
+# Inputs of the tools -> fields in Hack'n'Plan
+FIELD_NAMES = {
+    "title": "title",
+    "description": "description",
+    "estimate": "estimatedCost",
+    "start_date": "startDate",
+    "due_date": "dueDate",
+    "board": "boardId",
+    "stage": "stageId",
+    "category": "categoryId",
+    "importance": "importanceLevelId",
+    "design_element": "designElementId",
+}
+
+# What Hack'n'Plan decides itself for a new task: the first stage, the last position
+ASSIGNED_BY_HACKNPLAN = ("stageId", "boardIndex", "designElementIndex")
+
+
+def translate_fields(project: Project, request: dict) -> dict:
+    """Translate the inputs of a tool into what Hack'n'Plan expects.
+
+    Only the fields that Claude has sent are included. An empty text empties a field.
+    """
+    if "title" in request and not request["title"].strip():
+        raise InvalidInputError("A task needs a title.")
+    return {
+        field: _translate_value(project, name, request[name])
+        for name, field in FIELD_NAMES.items()
+        if name in request
+    }
+
+
+def _translate_value(project: Project, name: str, value):
+    """Translate one input: names into ids, and dates into timestamps."""
+    if name in ("start_date", "due_date"):
+        return parse_date(value)
+    if name == "board":
+        return project.board_id(value)
+    if name == "design_element":
+        return project.design_element_id(value)
+    if name == "importance":
+        return project.id_of("importance level", value)
+    if name in ("stage", "category"):
+        return project.id_of(name, value)
+    return value
+
+
+def fields_for_copy(project: Project, task: dict) -> dict:
+    """Return what is needed to create the same task again, except for its subtasks."""
+    fields = current_fields(project, "task", task)
+    for name in ASSIGNED_BY_HACKNPLAN:
+        del fields[name]
+    fields["tagIds"] = [tag["tagId"] for tag in task.get("tags") or []]
+    fields["assignedUserIds"] = [
+        member["user"]["id"] for member in task.get("assignedUsers") or []
+    ]
+    path = f"{item_path(project, 'task', task['workItemId'])}/dependencies"
+    fields["dependencyIds"] = [
+        dependency["workItem"]["workItemId"]
+        for dependency in project.api.get_list(path)
+    ]
+    return fields
+
+
+def category_names(project: Project) -> str:
+    """List all categories, for messages about a missing one."""
+    return ", ".join(category["name"] for category in project.entries("category"))

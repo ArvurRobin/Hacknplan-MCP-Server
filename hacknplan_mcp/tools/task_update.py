@@ -1,0 +1,196 @@
+"""The tool that changes tasks."""
+
+from __future__ import annotations
+
+from collections import namedtuple
+
+from hacknplan_mcp.changes import ChangeSet
+from hacknplan_mcp.errors import InvalidInputError
+from hacknplan_mcp.items import item_label, item_path, read_item
+from hacknplan_mcp.project import Project
+from hacknplan_mcp.schema import array, boolean, integer, record, string
+from hacknplan_mcp.tools.comments import MAX_COMMENT_LENGTH, add_comment
+from hacknplan_mcp.tools.registry import tool
+from hacknplan_mcp.tools.subtasks import SUBTASK_INPUTS, SubtaskChanges
+from hacknplan_mcp.tools.task_fields import (
+    TASK_INPUTS,
+    category_names,
+    translate_fields,
+)
+
+MAX_UPDATED_TASKS = 25
+
+TASK_UPDATE_INPUT = record(
+    {
+        "id": integer("Task number"),
+        **TASK_INPUTS,
+        "story": integer("Number of the story, 0 for none"),
+        "is_story": boolean("Converts a task to a user story, or a story to a task"),
+        "add_tags": array(string()),
+        "remove_tags": array(string()),
+        "assign": array(string("Member name or 'me'")),
+        "unassign": array(string()),
+        "depends_on": array(integer(), "Add these dependencies"),
+        "no_longer_depends_on": array(integer()),
+        **SUBTASK_INPUTS,
+        "comment": string("Adds a comment", max_length=MAX_COMMENT_LENGTH),
+    },
+    required=("id",),
+)
+
+# Tags, members and dependencies all work the same way: an id is added to a list of the
+# task or removed from it. Every input has a label, the list and a direction.
+LINK_INPUTS = {
+    "add_tags": ("tag", "tags", "added"),
+    "remove_tags": ("tag", "tags", "removed"),
+    "assign": ("member", "users", "added"),
+    "unassign": ("member", "users", "removed"),
+    "depends_on": ("dependency on task", "dependencies", "added"),
+    "no_longer_depends_on": ("dependency on task", "dependencies", "removed"),
+}
+Link = namedtuple("Link", "list_name linked_id is_added note")
+
+
+@tool(
+    title="Change tasks",
+    access="write",
+    areas=("tasks",),
+    inputs={"tasks": array(TASK_UPDATE_INPUT, max_items=MAX_UPDATED_TASKS)},
+    required=("tasks",),
+)
+def update_tasks(project: Project, tasks: list[dict]) -> str:
+    """Change up to 25 tasks. Send only what should change.
+
+    An empty text ('') empties a field. The board 'backlog' removes a task from its
+    board.
+    """
+    # Everything is checked first, so that a typo doesn't leave half of the work done
+    task_ids = [request["id"] for request in tasks]
+    for task_id in task_ids:
+        if task_ids.count(task_id) > 1:
+            raise InvalidInputError(
+                f"Task #{task_id} is listed twice. Put its changes into one entry."
+            )
+    updates = [TaskUpdate(project, request) for request in tasks]
+    with project.start_change() as change:
+        lines = [update.apply(change) for update in updates]
+    return change.report(*lines)
+
+
+class TaskUpdate:
+    """The changes to one task.
+
+    All names are looked up at the beginning, so that a typo is noticed before anything
+    has changed.
+    """
+
+    def __init__(self, project: Project, request: dict) -> None:
+        """Read the task and translate what Claude wants to change."""
+        self._project = project
+        self._request = request
+        self._task = read_item(project, "task", request["id"])
+        self._path = item_path(project, "task", request["id"])
+        self._fields = translate_fields(project, request)
+        if "story" in request:
+            self._fields["parentId"] = request["story"] or None
+        self._plan_conversion()
+        self._links = self._plan_links()
+        self._subtasks = SubtaskChanges(project, self._task, request)
+
+    def apply(self, change: ChangeSet) -> str:
+        """Change the task and return in words what is different now."""
+        notes = change.update("task", self._task, self._fields)
+        for link in self._links:
+            self._apply_link(change, link)
+            notes.append(link.note)
+        notes += self._subtasks.apply(change)
+        if self._request.get("comment"):
+            add_comment(change, "task", self._task, self._request["comment"])
+            notes.append("comment added")
+        title = f"#{self._task['workItemId']} {self._task['title']}"
+        return f"{title}: {', '.join(notes) or 'nothing to change'}"
+
+    def _plan_conversion(self) -> None:
+        """Convert a task to a story or back. Stories have no category and no story."""
+        is_story = bool(self._task.get("isStory"))
+        should_be_story = self._request.get("is_story", is_story)
+        if should_be_story and not is_story:
+            self._fields.update(isStory=True, categoryId=None, parentId=None)
+        elif is_story and not should_be_story:
+            self._check_can_become_task()
+            self._fields["isStory"] = False
+        elif is_story:
+            self._check_fits_story()
+
+    def _check_fits_story(self) -> None:
+        """Refuse what only makes sense for tasks."""
+        if self._fields.get("categoryId") or self._fields.get("parentId"):
+            raise InvalidInputError(
+                f"#{self._task['workItemId']} is a user story. Stories have no "
+                "category and can't be part of another story."
+            )
+
+    def _check_can_become_task(self) -> None:
+        """Make sure that a story is empty and gets a category."""
+        task_id = self._task["workItemId"]
+        if any(self._project.tasks(1, parentStoryId=task_id)):
+            raise InvalidInputError(
+                f"Story #{task_id} still has tasks. Move them first."
+            )
+        if "categoryId" not in self._fields:
+            raise InvalidInputError(
+                f"To become a task, story #{task_id} needs a category: "
+                f"{category_names(self._project)}."
+            )
+
+    def _plan_links(self) -> list[Link]:
+        """Find out which tags, members and dependencies have to be added or removed."""
+        links = []
+        for input_name, (label, list_name, direction) in LINK_INPUTS.items():
+            wanted = self._request.get(input_name, [])
+            existing_ids = self._linked_ids(list_name) if wanted else set()
+            for name in wanted:
+                linked_id = self._find_id(list_name, name)
+                is_added = direction == "added"
+                if is_added != (linked_id in existing_ids):
+                    note = f"{label} {name} {direction}"
+                    links.append(Link(list_name, linked_id, is_added, note))
+        return links
+
+    def _linked_ids(self, list_name: str) -> set[int]:
+        """Return the ids of all tags, members or dependencies that the task has now."""
+        if list_name == "tags":
+            return {tag["tagId"] for tag in self._task.get("tags") or []}
+        if list_name == "users":
+            members = self._task.get("assignedUsers") or []
+            return {member["user"]["id"] for member in members}
+        dependencies = self._project.api.get_list(f"{self._path}/dependencies")
+        return {entry["workItem"]["workItemId"] for entry in dependencies}
+
+    def _find_id(self, list_name: str, wanted: str | int) -> int:
+        """Translate the name of a tag or member. Dependencies are numbers already."""
+        if list_name == "tags":
+            return self._project.id_of("tag", wanted)
+        if list_name == "users":
+            return self._project.member_id(str(wanted))
+        return int(wanted)
+
+    def _apply_link(self, change: ChangeSet, link: Link) -> None:
+        """Add or remove one tag, member or dependency."""
+        list_path = f"{self._path}/{link.list_name}"
+        entry_path = f"{list_path}/{link.linked_id}"
+        item = f"task {self._task['workItemId']}"
+        text = f"{item_label('task', self._task)}: {link.note}"
+        if link.is_added:
+            undo_step = {"call": "DELETE", "path": entry_path}
+            change.send(
+                "POST",
+                list_path,
+                link.linked_id,
+                item=item,
+                text=text,
+                undo_step=undo_step,
+            )
+        else:
+            undo_step = {"call": "POST", "path": list_path, "body": link.linked_id}
+            change.send("DELETE", entry_path, item=item, text=text, undo_step=undo_step)

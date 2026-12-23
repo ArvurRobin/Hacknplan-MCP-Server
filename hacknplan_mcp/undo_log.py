@@ -1,0 +1,157 @@
+"""The undo log: remembers how every change can be taken back.
+
+The file changes.jsonl has one line per step. All steps of one tool call share the same
+number. Lines are only added, so a crash or a power cut can't damage the older ones:
+
+    {"n": 12, "time": 1798020000, "project": 1, "item": "task 17",
+     "text": "Changed task #17 Double jump: stage: Done",
+     "steps": [{"set": "task", "id": 17, "old": {...}, "new": {...}}]}
+    {"n": 12, "undone": true}
+
+"steps" has to be done to take the change back. The first key of a step names its type,
+and undo.py knows what to do with it.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import time
+
+from hacknplan_mcp.errors import UserFacingError
+from hacknplan_mcp.settings import BASE_FOLDER
+
+# systemd sets the variable to /var/lib/hacknplan-mcp
+DATA_FOLDER = os.environ.get("STATE_DIRECTORY", os.path.join(BASE_FOLDER, "data"))
+SPARE_CHANGES = 50  # the log only gets shortened when it's this much too long
+
+
+class RecordedChange:
+    """One change from the log, with all of its steps."""
+
+    def __init__(self, change_number: int) -> None:
+        """Start without entries. They are added line by line."""
+        self.number = change_number
+        self.timestamp = 0
+        self.project_id = 0
+        self.entries: list[dict] = []
+        self.is_undone = False
+
+    def add_line(self, line: dict) -> None:
+        """Take over one line of the log."""
+        if line.get("undone"):
+            self.is_undone = True
+            return
+        self.timestamp = line["time"]
+        self.project_id = line["project"]
+        self.entries.append(line)
+
+
+class UndoLog:
+    """Reads and writes the file with all changes."""
+
+    def __init__(self, remembered_changes: int) -> None:
+        """Nothing is read before it's needed."""
+        self._path = os.path.join(DATA_FOLDER, "changes.jsonl")
+        self._remembered_changes = remembered_changes
+        self._newest_number: int | None = None
+
+    def read_changes(self) -> dict[int, RecordedChange]:
+        """Return all changes by their number, the oldest one first."""
+        changes: dict[int, RecordedChange] = {}
+        try:
+            with open(self._path, encoding="utf-8") as log_file:
+                for row in log_file:
+                    line = _parse_line(row)
+                    if line is None:
+                        continue
+                    number = line["n"]
+                    if number not in changes:
+                        changes[number] = RecordedChange(number)
+                    changes[number].add_line(line)
+        except FileNotFoundError:
+            pass  # nothing was changed yet
+        return {number: change for number, change in changes.items() if change.entries}
+
+    def prepare(self) -> None:
+        """Make sure that the log can be written, before anything is changed."""
+        try:
+            os.makedirs(DATA_FOLDER, mode=0o700, exist_ok=True)
+            if self._newest_number is None:
+                numbers = sorted(self.read_changes())
+                self._newest_number = numbers[-1] if numbers else 0
+                if len(numbers) > self._remembered_changes + SPARE_CHANGES:
+                    self._keep_only(set(numbers[-self._remembered_changes :]))
+            self._complete_last_line()
+        except OSError as error:
+            raise UserFacingError(
+                f"The undo log can't be written ({error}), so nothing was changed."
+            ) from error
+
+    def next_number(self) -> int:
+        """Return the number for a new change."""
+        self._newest_number = (self._newest_number or 0) + 1
+        return self._newest_number
+
+    def add_entry(
+        self, number: int, project_id: int, item: str, text: str, steps: tuple
+    ) -> None:
+        """Remember one step of a change and how to take it back."""
+        self._write(
+            {
+                "n": number,
+                "time": int(time.time()),
+                "project": project_id,
+                "item": item,
+                "text": text,
+                "steps": steps,
+            }
+        )
+
+    def mark_undone(self, number: int) -> None:
+        """Remember that a change was taken back."""
+        self._write({"n": number, "undone": True})
+
+    def _write(self, line: dict) -> None:
+        """Add one line to the file."""
+        try:
+            with open(self._path, "a", encoding="utf-8") as log_file:
+                log_file.write(json.dumps(line, ensure_ascii=False) + "\n")
+        except OSError as error:
+            raise UserFacingError(
+                f"The last step was saved in Hack'n'Plan, but not in the undo log "
+                f"({error})."
+            ) from error
+
+    def _complete_last_line(self) -> None:
+        """End a line that a power cut has torn off, to keep the next one intact."""
+        with open(self._path, "a+b") as log_file:
+            if log_file.tell() == 0:
+                return
+            log_file.seek(-1, os.SEEK_END)
+            if log_file.read(1) != b"\n":
+                log_file.write(b"\n")
+
+    def _keep_only(self, numbers: set[int]) -> None:
+        """Remove old changes. The new file replaces the old one in a single step."""
+        new_path = self._path + ".new"
+        with open(self._path, encoding="utf-8") as old_file, open(
+            new_path, "w", encoding="utf-8"
+        ) as new_file:
+            for row in old_file:
+                line = _parse_line(row)
+                if line and line["n"] in numbers:
+                    new_file.write(row)
+        os.replace(new_path, self._path)
+
+
+def _parse_line(row: str) -> dict | None:
+    """Decode a line, or return None if a power cut has damaged it."""
+    try:
+        line = json.loads(row)
+    except ValueError:
+        return None
+    is_complete = isinstance(line, dict) and (
+        line.get("undone") or all(key in line for key in ("time", "project", "steps"))
+    )
+    return line if is_complete and isinstance(line.get("n"), int) else None

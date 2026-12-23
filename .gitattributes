@@ -1,0 +1,2 @@
+# Linux needs these line breaks, even if the files were edited on Windows
+* text=auto eol=lf

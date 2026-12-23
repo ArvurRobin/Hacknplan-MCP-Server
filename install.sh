@@ -1,0 +1,167 @@
+#!/bin/bash
+#
+# Installs the Hack'n'Plan server for Claude. You can run it again at any time:
+# after an update, or to test everything. Your config.ini is never overwritten.
+#
+#   sudo bash install.sh                install, update or test
+#   sudo bash install.sh --no-sandbox   if your vServer doesn't support the systemd sandbox
+#   sudo bash install.sh --remove       remove the server (keeps your settings)
+#
+set -euo pipefail
+cd "$(dirname "$(readlink -f "$0")")"
+
+NAME=hacknplan-mcp
+FOLDER=/opt/$NAME
+CONFIG=$FOLDER/config.ini
+UNITS=/etc/systemd/system
+
+fail() { echo "Stopped: $*" >&2; exit 1; }
+
+[ "$(id -u)" = 0 ] || fail "please use sudo:  sudo bash install.sh"
+[ -d /run/systemd/system ] || fail "this Linux runs without systemd. Start the server yourself instead: python3 server.py"
+PYTHON=$(command -v python3) || fail "Python 3 is missing. On Debian and Ubuntu:  sudo apt install python3"
+"$PYTHON" -c 'import sys, ssl; sys.exit(sys.version_info < (3, 8))' || fail "Python 3.8 or newer is needed, with ssl"
+
+if [ "${1:-}" = --remove ]; then
+    systemctl disable --now $NAME.socket $NAME.service 2>/dev/null || true
+    rm -f $UNITS/$NAME.socket $UNITS/$NAME.service
+    systemctl daemon-reload
+    echo "The server is removed. To delete your settings and the undo log as well:"
+    echo "  sudo rm -r $FOLDER /var/lib/$NAME; sudo userdel $NAME"
+    exit 0
+fi
+
+# ---- a user of its own, without any rights ---------------------------------
+
+id $NAME >/dev/null 2>&1 ||
+    useradd --system --no-create-home --home-dir /nonexistent --shell "$(command -v nologin || echo /bin/false)" $NAME
+
+# ---- files -----------------------------------------------------------------
+
+install -d -m 755 $FOLDER
+if [ "$PWD" != $FOLDER ]; then
+    install -m 644 server.py install.sh README.md $FOLDER/
+    rm -rf $FOLDER/hacknplan_mcp $FOLDER/__pycache__   # leave nothing of an older version
+    cp -r hacknplan_mcp $FOLDER/
+    chown -R root:root $FOLDER/hacknplan_mcp
+    chmod -R u=rwX,go=rX $FOLDER/hacknplan_mcp
+    [ -e $CONFIG ] || install -m 600 config.ini $CONFIG
+fi
+
+# Create the secret key for Claude if there is none yet
+"$PYTHON" - $CONFIG <<'EOF'
+import re, secrets, sys
+with open(sys.argv[1], encoding="utf-8-sig") as file:
+    text = file.read()
+new = re.sub(r"(?m)^secret_key[ \t]*=[ \t]*$", "secret_key = " + secrets.token_urlsafe(32), text)
+if new != text:
+    with open(sys.argv[1], "w", encoding="utf-8") as file:
+        file.write(new)
+EOF
+
+chown root:$NAME $CONFIG   # only root can change the settings,
+chmod 640 $CONFIG          # only root and the server can read them
+
+# Translate the program once, which saves time and memory at every start
+"$PYTHON" -I -m compileall -q $FOLDER/hacknplan_mcp
+
+# ---- systemd: opens the port, wakes the server up and locks it in ----------
+
+PORT=$(sed -n 's/^port[ \t]*=[ \t]*\([0-9][0-9]*\).*/\1/p' $CONFIG)
+
+SANDBOX="
+# It can read the system and write its undo log, nothing else
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictNamespaces=yes
+RestrictSUIDSGID=yes
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+SystemCallArchitectures=native
+SystemCallFilter=@system-service"
+[ "${1:-}" != --no-sandbox ] || SANDBOX=""
+
+cat > $UNITS/$NAME.socket <<EOF
+# Created by $FOLDER/install.sh
+[Unit]
+Description=Hack'n'Plan server for Claude (wakes up when needed)
+
+[Socket]
+ListenStream=127.0.0.1:${PORT:-8765}
+
+[Install]
+WantedBy=sockets.target
+EOF
+
+cat > $UNITS/$NAME.service <<EOF
+# Created by $FOLDER/install.sh
+[Unit]
+Description=Hack'n'Plan server for Claude
+Requires=$NAME.socket
+After=network-online.target
+StartLimitIntervalSec=60
+StartLimitBurst=20
+
+[Service]
+ExecStart=$PYTHON -E -s -S $FOLDER/server.py
+User=$NAME
+StateDirectory=$NAME
+StateDirectoryMode=0700
+UMask=0077
+
+# It can never slow down the rest of your machine. It normally needs about 25 MB.
+# Only opening large attachments takes more, and only for a short time
+MemoryMax=250M
+CPUQuota=50%
+TasksMax=8
+Nice=10
+
+NoNewPrivileges=yes
+CapabilityBoundingSet=$SANDBOX
+EOF
+
+systemctl daemon-reload
+systemctl stop $NAME.socket $NAME.service 2>/dev/null || true
+systemctl reset-failed $NAME.socket $NAME.service 2>/dev/null || true
+systemctl enable --quiet $NAME.socket
+systemctl start $NAME.socket
+
+# ---- test ------------------------------------------------------------------
+
+echo "Installed in $FOLDER"
+echo
+if ! runuser -u $NAME -- "$PYTHON" -E -s $FOLDER/server.py check; then
+    echo
+    echo "Next: fix this in the config file, then run this script again."
+    echo "  sudo nano $CONFIG"
+    echo "  sudo bash $FOLDER/install.sh"
+    exit 1
+fi
+
+# Knock on the door once, the way your web server will do it
+if "$PYTHON" - $CONFIG <<'EOF'
+import configparser, json, sys, urllib.request
+config = configparser.ConfigParser(interpolation=None)
+config.read(sys.argv[1], encoding="utf-8-sig")
+request = urllib.request.Request(
+    f"http://127.0.0.1:{config.get('server', 'port', fallback='8765')}/mcp",
+    json.dumps({"jsonrpc": "2.0", "id": 1, "method": "ping"}).encode(),
+    {"Authorization": "Bearer " + config["claude"]["secret_key"]},
+)
+try:
+    urllib.request.build_opener(urllib.request.ProxyHandler({})).open(request, timeout=30).read()
+except OSError as error:
+    sys.exit(f"The server didn't answer: {error}")
+EOF
+then
+    echo "The server wakes up and answers. Next: step 4 in $FOLDER/README.md"
+else
+    journalctl -u $NAME -n 8 --no-pager 2>/dev/null || true
+    fail "the server doesn't start. If the lines above say NAMESPACE or SECCOMP, run:  sudo bash $FOLDER/install.sh --no-sandbox"
+fi

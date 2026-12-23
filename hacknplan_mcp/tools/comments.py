@@ -1,0 +1,130 @@
+"""Comments on tasks and design elements."""
+
+from __future__ import annotations
+
+from hacknplan_mcp.changes import ChangeSet
+from hacknplan_mcp.errors import InvalidInputError
+from hacknplan_mcp.items import ITEM_KINDS, item_label, item_path
+from hacknplan_mcp.project import Project
+from hacknplan_mcp.rendering import author_and_date, author_of
+from hacknplan_mcp.schema import integer, string
+from hacknplan_mcp.tools.registry import tool
+from hacknplan_mcp.tools.targets import TARGET_INPUTS, find_target
+from hacknplan_mcp.undo import restore_value, undoes
+
+MAX_COMMENT_LENGTH = 5000
+MAX_COMMENTS = 500
+SHOWN_COMMENTS = 30
+
+
+@tool(
+    title="Write or edit a comment",
+    access="write",
+    areas=("tasks", "design_model"),
+    inputs={
+        **TARGET_INPUTS,
+        "text": string("Markdown", max_length=MAX_COMMENT_LENGTH),
+        "comment": integer("Id of an existing comment, to replace its text"),
+    },
+    required=("text",),
+)
+def save_comment(
+    project: Project,
+    text: str,
+    task: int | None = None,
+    design_element: str | None = None,
+    comment: int | None = None,
+) -> str:
+    """Comment on a task or a design element, or replace the text of a comment.
+
+    Only comments of the user that owns the API key can be edited.
+    """
+    kind, item = find_target(project, task, design_element)
+    project.settings.require_write(ITEM_KINDS[kind].area)
+    label = item_label(kind, item)
+    if comment is None:
+        with project.start_change() as change:
+            comment_id = add_comment(change, kind, item, text)
+        return change.report(f"Added comment {comment_id} to {label}")
+
+    item_id = item[ITEM_KINDS[kind].id_field]
+    path = f"{item_path(project, kind, item_id)}/comments/{comment}"
+    old_text = _own_comment(project, kind, item, comment)["text"]
+    if old_text == text:
+        return f"Comment {comment} already has this text."
+    with project.start_change() as change:
+        change.send(
+            "PUT",
+            path,
+            text,
+            item=f"{kind} {item_id}",
+            text=f"Changed comment {comment} on {label}",
+            undo_step={"comment": path, "old": old_text, "new": text},
+        )
+    return change.report(f"Changed comment {comment} on {label}")
+
+
+def add_comment(change: ChangeSet, kind: str, item: dict, text: str) -> int:
+    """Write a new comment and return its id."""
+    project = change.project
+    item_id = item[ITEM_KINDS[kind].id_field]
+    path = f"{item_path(project, kind, item_id)}/comments"
+    comment_id = project.api.post(path, text)["commentId"]
+    # For design elements the API spells this one address without an 's'
+    deletion_path = path.replace("/designelements/", "/designelement/")
+    change.record(
+        f"{kind} {item_id}",
+        f"Comment {comment_id} added to {item_label(kind, item)}",
+        {"call": "DELETE", "path": f"{deletion_path}/{comment_id}"},
+    )
+    return comment_id
+
+
+def read_comments(project: Project, kind: str, item_id: int) -> list[dict]:
+    """Return all comments, the oldest one first."""
+    path = f"{item_path(project, kind, item_id)}/comments"
+    comments = project.api.iterate_list(path, MAX_COMMENTS)
+    return sorted(comments, key=lambda comment: comment["creationDate"])
+
+
+def describe_comments(project: Project, kind: str, item_id: int) -> list[str]:
+    """List the latest comments with their ids."""
+    comments = read_comments(project, kind, item_id)
+    lines = [
+        f"- {author_and_date(comment)}: {comment['text']} (id {comment['commentId']})"
+        for comment in comments[-SHOWN_COMMENTS:]
+    ]
+    if len(comments) > SHOWN_COMMENTS:
+        lines.insert(0, f"(the latest {SHOWN_COMMENTS} of {len(comments)})")
+    return lines
+
+
+def _own_comment(project: Project, kind: str, item: dict, comment_id: int) -> dict:
+    """Return a comment that the user may edit."""
+    item_id = item[ITEM_KINDS[kind].id_field]
+    for comment in read_comments(project, kind, item_id):
+        if comment["commentId"] != comment_id:
+            continue
+        author = author_of(comment)
+        if author.get("id") != project.current_user_id():
+            raise InvalidInputError(
+                f"Comment {comment_id} was written by {author.get('username')}, and "
+                "Hack'n'Plan only lets the author change it."
+            )
+        return comment
+    raise InvalidInputError(f"{item_label(kind, item)} has no comment {comment_id}.")
+
+
+@undoes("comment")
+def _restore_comment(project: Project, step: dict, text: str) -> str:
+    """Put the old text of a comment back."""
+    list_path, _, comment_id = step["comment"].rpartition("/")
+    for comment in project.api.iterate_list(list_path, MAX_COMMENTS):
+        if comment["commentId"] == int(comment_id):
+            return restore_value(
+                comment["text"],
+                step,
+                lambda old_text: project.api.put(step["comment"], old_text),
+                text,
+            )
+    return f"The comment doesn't exist any more: {text}"
