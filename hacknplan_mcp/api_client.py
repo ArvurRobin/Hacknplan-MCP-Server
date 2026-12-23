@@ -4,16 +4,18 @@ from __future__ import annotations
 
 import json
 import time
+from collections import deque
 from collections.abc import Iterator
 
 from hacknplan_mcp import __version__
 from hacknplan_mcp.errors import ApiError, ConflictError, NotFoundError, ServerError
 from hacknplan_mcp.http_messages import HttpConnection, TooLargeError
 
-SECONDS_BETWEEN_REQUESTS = 0.21  # Hack'n'Plan allows five requests per second
+REQUESTS_PER_PERIOD = 5  # Hack'n'Plan allows five requests per second
+PERIOD = 1.05  # seconds, a little more because not every request travels equally fast
 MAX_ATTEMPTS = 4
 MAX_RETRY_DELAY = 20
-KEEP_ALIVE = 10  # the other side has probably closed an older connection
+KEEP_ALIVE = 50  # seconds, many servers hang up after a minute without requests
 PAGE_SIZE = 100  # the most that Hack'n'Plan returns at once
 MAX_ANSWER_SIZE = 50 * 1024 * 1024
 
@@ -49,7 +51,9 @@ class HackNPlanApi:
             "Content-Type": "application/json",
         }
         self._connection: HttpConnection | None = None
-        self._last_request_at = float("-inf")
+        # When the latest requests were sent, the oldest one first
+        never = float("-inf")
+        self._sent_at = deque([never] * REQUESTS_PER_PERIOD, REQUESTS_PER_PERIOD)
 
     def get(self, path: str, **query):
         """Read something. Keyword arguments become the query string."""
@@ -146,19 +150,23 @@ class HackNPlanApi:
         self._connection = None
 
     def _respect_rate_limit(self) -> None:
-        """Wait until Hack'n'Plan accepts the next request."""
-        next_request_at = self._last_request_at + SECONDS_BETWEEN_REQUESTS
-        time.sleep(max(0.0, next_request_at - time.monotonic()))
+        """Wait until Hack'n'Plan accepts the next request.
+
+        The first five may follow each other directly. That's enough for most tools.
+        """
+        delay = self._sent_at[0] + PERIOD - time.monotonic()
+        if delay > 0:
+            time.sleep(delay)
 
     def _send(
         self, method: str, path: str, payload: bytes | None
     ) -> tuple[int, dict[str, str], bytes]:
         """Send one request, if possible through the connection that is still open."""
-        is_old = time.monotonic() - self._last_request_at > KEEP_ALIVE
-        if is_old or self._connection is None or not self._connection.is_open:
+        is_old = time.monotonic() - self._sent_at[-1] > KEEP_ALIVE
+        if is_old or self._connection is None or not self._connection.is_usable():
             self.close()
             self._connection = HttpConnection(self._scheme, self._host)
-        self._last_request_at = time.monotonic()
+        self._sent_at.append(time.monotonic())
         path = self._base_path + path
         return self._connection.exchange(
             method, path, self._headers, payload, MAX_ANSWER_SIZE

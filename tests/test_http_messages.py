@@ -3,7 +3,9 @@
 import io
 import socket
 import threading
+import time
 import unittest
+from unittest import mock
 
 from hacknplan_mcp.api_client import HackNPlanApi
 from hacknplan_mcp.errors import ApiError
@@ -94,6 +96,17 @@ class AnswerTest(unittest.TestCase):
                 _, seen = self.exchange([last_answer], [last_answer], requests=2)
                 self.assertEqual([request[0] for request in seen], [1, 2])
 
+    def test_server_hangs_up_while_waiting(self):
+        """If the server has closed the connection, a change still arrives."""
+        answer = OK + b"Content-Length: 1\r\n\r\n7"
+        with ScriptedServer([answer], [answer]) as server:
+            api = HackNPlanApi(f"http://127.0.0.1:{server.port}", "key")
+            self.assertEqual(api.post("/x", 1), 7)
+            time.sleep(0.1)
+            self.assertEqual(api.post("/x", 2), 7)
+            api.close()
+        self.assertEqual([request[0] for request in server.requests], [1, 2])
+
     def test_broken_answers(self):
         """A broken answer is an error, and a change is never sent twice."""
         for answer in (
@@ -125,6 +138,36 @@ class AnswerTest(unittest.TestCase):
                     else:
                         with self.assertRaisesRegex(ApiError, "too large"):
                             api.download("/file", limit)
+
+
+class RateLimitTest(unittest.TestCase):
+    """Hack'n'Plan allows five requests per second."""
+
+    def test_rate_limit(self):
+        """The first five go out at once, and there are never six within a second."""
+        now = 1000.0
+        sent_at = []
+
+        def sleep(seconds):
+            nonlocal now
+            now += seconds
+
+        def exchange(*_arguments):
+            nonlocal now
+            sent_at.append(now)
+            now += 0.01
+            return 200, {}, b""
+
+        api = HackNPlanApi("http://127.0.0.1", "key")
+        with mock.patch.multiple(
+            "hacknplan_mcp.api_client.time", sleep=sleep, monotonic=lambda: now
+        ), mock.patch("hacknplan_mcp.api_client.HttpConnection") as connection:
+            connection.return_value.exchange = exchange
+            for _ in range(23):
+                api.get("/x")
+        self.assertLess(sent_at[4] - sent_at[0], 0.1)
+        for first, sixth in zip(sent_at, sent_at[5:]):
+            self.assertGreater(sixth - first, 1.0)
 
 
 class LimitTest(unittest.TestCase):

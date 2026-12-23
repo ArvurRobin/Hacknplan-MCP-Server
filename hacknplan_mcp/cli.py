@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import gc
 import sys
 
 from hacknplan_mcp.errors import SettingsError, UserFacingError
@@ -35,11 +36,17 @@ def main(arguments: list[str]) -> int:
 
 def _run_server() -> None:
     """Answer requests from Claude."""
+    # While the program loads, there is nothing to clean up. Afterwards, Python doesn't
+    # have to look through it again each time it cleans up
+    gc.disable()
     # Each command only loads what it needs
     from hacknplan_mcp.application import Application
     from hacknplan_mcp.http_server import serve
 
-    serve(Application(CONFIG_FILE))
+    application = Application(CONFIG_FILE)
+    gc.freeze()
+    gc.enable()
+    serve(application)
 
 
 def _print_webserver_config(webserver: str) -> None:

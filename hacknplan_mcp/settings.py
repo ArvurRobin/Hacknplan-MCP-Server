@@ -15,6 +15,7 @@ CONFIG_FILE = os.environ.get(
 
 DEFAULT_API_URL = "https://api.hacknplan.com/v0"
 DEFAULT_PORT = 8765
+DEFAULT_QUIET_MINUTES = 5  # as long as names are remembered, see cache.py
 MIN_SECRET_KEY_LENGTH = 24
 ZONEINFO_FOLDER = "/usr/share/zoneinfo"
 
@@ -51,7 +52,7 @@ class Settings:
         self.port = self._number("server", "port", DEFAULT_PORT, 1024, 65535)
         self.allowed_ips = self._list("server", "allowed_ips")
         self.sleep_after_minutes = self._number(
-            "server", "sleep_after_minutes", 10, 0, 1440
+            "server", "sleep_after_minutes", DEFAULT_QUIET_MINUTES, 0, 1440
         )
         self.timezone = self._checked_timezone()
 
@@ -162,8 +163,8 @@ class Settings:
     def _checked_api_url(self) -> str:
         """Return the address of the API. The key must never travel unencrypted."""
         api_url = self._text("hacknplan", "api_url", DEFAULT_API_URL).rstrip("/")
-        is_local_test = re.match(r"http://(127\.0\.0\.1|localhost)(:\d+)?/", api_url)
-        if not api_url.startswith("https://") and not is_local_test:
+        local_test = r"http://(127\.0\.0\.1|localhost)(:\d+)?/"
+        if not api_url.startswith("https://") and not re.match(local_test, api_url):
             raise SettingsError("config.ini: api_url must start with https://")
         return api_url
 
