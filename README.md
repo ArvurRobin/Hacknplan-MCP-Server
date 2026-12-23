@@ -10,8 +10,8 @@ You need a Linux server with systemd, a subdomain that points to it (an A record
 
 ```
 sudo apt update && sudo apt install git nginx certbot python3-certbot-nginx
-git clone https://github.com/YOUR-NAME/hacknplan-mcp.git
-sudo bash hacknplan-mcp/install.sh
+git clone https://github.com/ArvurRobin/Hacknplan-MCP-Server.git
+sudo bash Hacknplan-MCP-Server/install.sh
 ```
 
 **2. Fill in** `api_key`, `projects` and `domain`, then run the installer again. It tests everything.
@@ -81,15 +81,15 @@ Create an **A record** such as `mcp.your-domain.de` with the IPv4 address of you
 
 ### 3. Install
 
-Download the files to your server and install them. Replace `YOUR-NAME` with the name of the GitHub account. The first run ends with a note that `api_key` is empty, which is fine:
+Download the files to your server and install them. The first run ends with a note that `api_key` is empty, which is fine:
 
 ```
 sudo apt install git
-git clone https://github.com/YOUR-NAME/hacknplan-mcp.git
-sudo bash hacknplan-mcp/install.sh
+git clone https://github.com/ArvurRobin/Hacknplan-MCP-Server.git
+sudo bash Hacknplan-MCP-Server/install.sh
 ```
 
-If the repository is private, `git clone` asks you to sign in. You can also copy the folder to the server with `scp -r` instead.
+You can also copy the folder to the server with `scp -r` instead.
 
 The installer copies everything to `/opt/hacknplan-mcp`. Only edit the `config.ini` there. The one in the downloaded folder is an empty template, so your keys never end up on GitHub.
 
@@ -198,8 +198,8 @@ Two things are lost: attached files, which is why Claude has to ask you before i
 To update, download the new version and run its `install.sh`. Your settings stay as they are.
 
 ```
-git -C hacknplan-mcp pull
-sudo bash hacknplan-mcp/install.sh
+git -C Hacknplan-MCP-Server pull
+sudo bash Hacknplan-MCP-Server/install.sh
 ```
 
 If the installer lists new settings, copy those lines from the `config.ini` in the downloaded folder to `/opt/hacknplan-mcp/config.ini`. Then start a new chat, so that Claude sees new tools.
