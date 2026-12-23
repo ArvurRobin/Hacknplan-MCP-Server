@@ -101,7 +101,7 @@ def _describe_project(project: Project) -> list[str]:
         f"Stages: {', '.join(stages)}",
         f"Categories: {_names(project, 'category')}",
         f"Importance: {', '.join(importance_levels)}",
-        f"Tags: {_names(project, 'tag')}",
+        f"Tags: {_describe_tags(project)}",
         f"Design element types: {_names(project, 'design element type')}",
         f"Members: {', '.join(_describe_members(project))}",
         f"Roles: {_names(project, 'role')}",
@@ -116,6 +116,15 @@ def _describe_project(project: Project) -> list[str]:
 def _names(project: Project, kind: str) -> str:
     """List the names of all tags, categories and so on."""
     return ", ".join(entry["name"] for entry in project.entries(kind)) or "none"
+
+
+def _describe_tags(project: Project) -> str:
+    """List all tags with their ids and colors."""
+    descriptions = [
+        f"{tag['name']} (id {join_parts(tag['tagId'], tag.get('color'), separator=', ')})"
+        for tag in project.entries("tag")
+    ]
+    return ", ".join(descriptions) or "none"
 
 
 def _describe_members(project: Project) -> list[str]:

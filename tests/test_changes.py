@@ -194,6 +194,99 @@ class UndoTest(ToolTest):
         self.assertEqual(list(self.api.tasks), [task])
 
 
+class TagTest(ToolTest):
+    """Tags of the project, and what happens to the tasks that have them."""
+
+    def setUp(self):
+        super().setUp()
+        self.run_tool("save_tags", tags=[{"name": "Art", "color": "E5484D"}])
+        self.tag = max(self.api.tags)
+
+    def save(self, *tags: dict) -> str:
+        """Create or change tags."""
+        return self.run_tool("save_tags", tags=list(tags))
+
+    def test_create_and_undo(self):
+        self.assertEqual(self.api.tags[self.tag]["color"], "#e5484d")
+        self.save({"name": "Sound"}, {"name": "Level design"})
+        colors = [tag["color"] for tag in self.api.tags.values()]
+        self.assertEqual(colors, ["#e5484d", "#b3bac5", "#b3bac5"])
+        self.assertIn(
+            f"Tags: Art (id {self.tag}, #e5484d), Sound", self.run_tool("get_project")
+        )
+        self.run_tool("undo_change")
+        self.assertEqual(list(self.api.tags), [self.tag])
+
+    def test_change_and_undo(self):
+        answer = self.save({"tag": "art", "name": "Artwork", "color": "#00ff00"})
+        self.assertIn("name: Artwork, color: #00ff00", answer)
+        self.run_tool("undo_change")
+        self.assertEqual(self.api.tags[self.tag]["name"], "Art")
+        self.assertEqual(self.api.tags[self.tag]["color"], "#e5484d")
+
+    def test_undo_restores_a_missing_color(self):
+        self.api.tags[self.tag].update(color=None, icon="star")
+        self.save({"tag": "Art", "color": "#00ff00"})
+        self.run_tool("undo_change")
+        self.assertIsNone(self.api.tags[self.tag]["color"])
+        self.assertEqual(self.api.tags[self.tag]["icon"], "star")
+
+    def test_mistakes_change_nothing(self):
+        before = {key: dict(tag) for key, tag in self.api.tags.items()}
+        for mistake in (
+            [{"name": "New"}, {"name": "ART"}],
+            [{"name": "New"}, {"name": "new"}],
+            [{"name": "New"}, {"tag": "Art", "name": "New"}],
+            [{"name": "New", "color": "red"}],
+            [{"name": " "}],
+            [{"tag": "Unknown", "name": "New"}],
+            [{"tag": "Art", "name": "A"}, {"tag": "Art", "name": "B"}],
+        ):
+            with self.subTest(mistake=mistake), self.assertRaises(InvalidInputError):
+                self.save(*mistake)
+        self.assertEqual(self.api.tags, before)
+
+    def test_tag_in_use_is_not_undone(self):
+        task = self.api.add_task("Dragon")
+        self.update_task(task, add_tags=["Art"])
+        with self.assertRaisesRegex(InvalidInputError, f"used by tasks: #{task}"):
+            self.run_tool("undo_change", change=1)
+        self.run_tool("undo_change")
+        self.run_tool("undo_change", change=1)
+        self.assertEqual(self.api.tags, {})
+
+    def test_find_by_tag(self):
+        self.api.add_task("Dragon", tagIds=[self.tag])
+        self.api.add_task("Castle")
+        answer = self.run_tool("find_tasks", tag="Art")
+        self.assertIn("Dragon", answer)
+        self.assertNotIn("Castle", answer)
+
+    def test_delete_and_undo(self):
+        self.context.settings.delete_mode = "yes"
+        tasks = [self.api.add_task(name, tagIds=[self.tag]) for name in "AB"]
+        answer = self.run_tool("delete_item", kind="tag", item_id=self.tag)
+        self.assertIn("tasks with it: 2", answer)
+        self.assertEqual(self.api.tasks[tasks[0]]["tagIds"], [])
+        self.run_tool("undo_change")
+        (new_tag,) = self.api.tags
+        self.assertEqual(self.api.tags[new_tag]["name"], "Art")
+        for task in tasks:
+            self.assertEqual(self.api.tasks[task]["tagIds"], [new_tag])
+
+
+class SortTest(ToolTest):
+    """The order that Hack'n'Plan promises, but doesn't deliver."""
+
+    def test_last_change_first(self):
+        self.api.add_task("Changed first", updateDate="2026-12-24T08:00:00Z")
+        self.api.add_task("Changed last", updateDate="2026-12-24T08:00:00.5Z")
+        self.api.add_task("Never changed")
+        lines = self.run_tool("find_tasks", sort="updated").splitlines()
+        titles = [line.split(" | ")[0].split(" ", 1)[1] for line in lines]
+        self.assertEqual(titles, ["Changed last", "Changed first", "Never changed"])
+
+
 class ProgressTest(ToolTest):
     """The numbers of a board before and after it has started."""
 

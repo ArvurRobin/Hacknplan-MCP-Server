@@ -17,6 +17,7 @@ from hacknplan_mcp.tools.task_filter import (
     FILTER_INPUTS,
     MAX_SEARCHED_TASKS,
     TaskFilter,
+    last_changed_first,
 )
 from hacknplan_mcp.tools.time_tracking import describe_time_entries
 
@@ -27,7 +28,6 @@ SORT_FIELDS = {
     "id": "id",
     "name": "name",
     "due": "duedate",
-    "updated": "updatedate",
     "importance": "importancelevel",
 }
 
@@ -37,7 +37,7 @@ SORT_FIELDS = {
     areas=("tasks",),
     inputs={
         **FILTER_INPUTS,
-        "sort": string(choices=(*SORT_FIELDS, "position")),
+        "sort": string(choices=(*SORT_FIELDS, "updated", "position")),
         "limit": integer("Default 50", maximum=200),
     },
 )
@@ -53,12 +53,14 @@ def find_tasks(
     tasks: Iterable[dict]
     if sort == "position":
         tasks = _tasks_by_position(project, task_filter)
+    elif sort == "updated":
+        tasks = last_changed_first(project, task_filter.query)
     else:
         tasks = project.tasks(
             MAX_SEARCHED_TASKS,
             **task_filter.query,
             sortField=SORT_FIELDS[sort],
-            sortMode="desc" if sort == "updated" else "asc",
+            sortMode="asc",
         )
 
     lines: list[str] = []

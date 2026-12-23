@@ -25,6 +25,7 @@ from hacknplan_mcp.tools.planning import set_default_board
 from hacknplan_mcp.tools.registry import tool
 from hacknplan_mcp.tools.subtasks import read_subtasks
 from hacknplan_mcp.tools.task_fields import fields_for_copy
+from hacknplan_mcp.tools.task_filter import tasks_with_tag
 from hacknplan_mcp.tools.time_tracking import read_time_entries
 from hacknplan_mcp.undo import undoes
 
@@ -33,7 +34,7 @@ from hacknplan_mcp.undo import undoes
     title="Delete an item",
     access="delete",
     inputs={
-        "kind": string(choices=("task", "board", "milestone", "design_element")),
+        "kind": string(choices=("task", "board", "milestone", "design_element", "tag")),
         "item_id": integer("Task number, or id of the other kinds"),
         "lose_attachments": boolean(
             "Attached files can't be restored. Set this only if the user agrees"
@@ -44,11 +45,12 @@ from hacknplan_mcp.undo import undoes
 def delete_item(
     project: Project, kind: str, item_id: int, lose_attachments: bool = False
 ) -> str:
-    """Delete one task, board, milestone or design element.
+    """Delete one task, board, milestone, design element or tag.
 
     Use it only when the user clearly asked for it. The item must not contain anything
-    else. undo_change creates it again with a new number, together with its subtasks,
-    comments and logged time.
+    else, but a tag may be in use: it disappears from all tasks. undo_change creates the
+    item again with a new number, together with its subtasks, comments and logged time,
+    and puts a tag back on its tasks.
     """
     kind = kind.replace("_", " ")
     project.settings.require_write(ITEM_KINDS[kind].area)
@@ -75,6 +77,8 @@ def delete_item(
 def _check_is_empty(project: Project, kind: str, item: dict) -> None:
     """Make sure that nothing else disappears together with the item."""
     item_id = item[ITEM_KINDS[kind].id_field]
+    if kind == "tag":  # tasks stay when they lose a tag
+        return
     if kind == "milestone":
         boards = [
             board["name"]
@@ -145,6 +149,11 @@ def _take_snapshot(project: Project, kind: str, item: dict) -> dict:
             }
             for entry in read_time_entries(project, item_id)
         ]
+    elif kind == "tag":
+        snapshot["fields"] = current_fields(project, kind, item)
+        snapshot["tagged_tasks"] = [
+            task["workItemId"] for task in tasks_with_tag(project, item_id)
+        ]
     else:
         snapshot["fields"] = current_fields(project, kind, item)
         snapshot["is_closed"] = bool(item.get("closingDate"))
@@ -161,6 +170,7 @@ def _take_snapshot(project: Project, kind: str, item: dict) -> dict:
 def _describe_contents(snapshot: dict) -> str:
     """Mention what was deleted together with an item: ' (comments: 2)'."""
     counts = {
+        "tasks with it": len(snapshot.get("tagged_tasks", [])),
         "subtasks": len(snapshot["fields"].get("subTasks", [])),
         "comments": len(snapshot.get("comments", [])),
         "time entries": len(snapshot.get("time_entries", [])),
@@ -199,6 +209,9 @@ class ItemRestorer:
             self._try("a time entry", project.api.post, f"{path}/worklogs", entry)
         for comment in self._snapshot.get("comments", []):
             self._try("a comment", self._add_comment, path, comment)
+        for task_id in self._snapshot.get("tagged_tasks", []):
+            tag_list = f"{item_path(project, 'task', task_id)}/tags"
+            self._try(f"task #{task_id}", project.api.post, tag_list, item["tagId"])
         if self._snapshot.get("is_closed"):
             self._try("the status", set_closed, project, kind, item, True)
         if self._snapshot.get("is_default"):

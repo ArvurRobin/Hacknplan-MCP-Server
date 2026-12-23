@@ -1,6 +1,6 @@
 # Hack'n'Plan server for Claude
 
-Lets Claude work with your Hack'n'Plan projects. It runs on your own Linux server and sleeps when nobody needs it. This is version 1.1.0 ([what changed](CHANGELOG.md)).
+Lets Claude work with your Hack'n'Plan projects. It runs on your own Linux server and sleeps when nobody needs it. This is version 1.2.0 ([what changed](CHANGELOG.md)).
 
 ## Quick start (Ubuntu and Debian)
 
@@ -54,6 +54,7 @@ What Claude can do:
 
 - **Tasks and user stories:** find, read, create, change, duplicate, convert, put in order
 - **Inside of a task:** subtasks, comments, tags, members, dependencies, logged time
+- **Tags of a project:** create, rename, change the color
 - **Boards and milestones:** create, change, close, reopen, choose the default board
 - **Game design model:** read, create and change elements, comment on them
 - **Attachments:** open images and documents (read-only)
@@ -181,8 +182,8 @@ If you allow or forbid whole areas under `[permissions]`, start a new chat so th
 ## What keeps you safe
 
 - **Some things aren't possible at all**, because there is no code for them: deleting a project, removing a member, giving somebody admin rights, uploading or deleting attachments.
-- **No task, board, milestone or design element is deleted** unless you change `delete` in `config.ini`.
-- **Undo.** The server remembers its last 200 changes. Ask Claude to take one back. If somebody changed the same thing since, it's left alone. A new story or design element isn't removed while it contains something that was added later. With `delete = no`, new tasks, boards and so on stay in place, because removing them would mean deleting. Use `delete = undo` to allow that.
+- **No task, board, milestone, design element or tag is deleted** unless you change `delete` in `config.ini`.
+- **Undo.** The server remembers its last 200 changes. Ask Claude to take one back. If somebody changed the same thing since, it's left alone. A new story or design element isn't removed while it contains something that was added later, and a new tag isn't removed while tasks use it. With `delete = no`, new tasks, boards and so on stay in place, because removing them would mean deleting. Use `delete = undo` to allow that.
 - **Typos do no harm.** All names are checked before the first change is made.
 - **Three locks:** the web server lets only Anthropic's addresses in, the server wants your secret key, and it runs as its own user that can only write its undo log.
 - **Your key goes nowhere else.** The server only talks to Hack'n'Plan. Attachments are downloaded from the address that Hack'n'Plan gives for them. If that is another server, it doesn't get your key.

@@ -10,6 +10,7 @@ from hacknplan_mcp.items import ITEM_KINDS
 from hacknplan_mcp.project import Project
 from hacknplan_mcp.schema import integer
 from hacknplan_mcp.tools.registry import tool
+from hacknplan_mcp.tools.task_filter import tasks_with_tag
 from hacknplan_mcp.undo import take_back
 from hacknplan_mcp.undo_log import RecordedChange
 
@@ -136,7 +137,7 @@ def _check_permission(project: Project, entry: dict) -> None:
 
 
 def _is_new_item(entry: dict) -> bool:
-    """Return whether this step has created a task, board, milestone or element."""
+    """Return whether this step has created an item, for example a task or a tag."""
     return any(step.get("deletes") for step in entry["steps"])
 
 
@@ -176,6 +177,9 @@ def _check_nothing_was_added(project: Project, new_items: list[dict]) -> None:
     project.forget("design element")
     for entry in new_items:
         kind, _, item_id = entry["item"].rpartition(" ")
+        if kind == "tag":
+            _check_tag_is_unused(project, int(item_id))
+            continue
         added = [
             f"{name} (#{content_id})"
             for content_id, name in _contents(project, kind, int(item_id))
@@ -187,6 +191,16 @@ def _check_nothing_was_added(project: Project, new_items: list[dict]) -> None:
                 f"later and would be deleted as well: {', '.join(added)}. Move it "
                 "somewhere else first."
             )
+
+
+def _check_tag_is_unused(project: Project, tag_id: int) -> None:
+    """Protect a new tag that is in use by now. All tasks would lose it."""
+    numbers = [f"#{task['workItemId']}" for task in tasks_with_tag(project, tag_id)]
+    if numbers:
+        raise InvalidInputError(
+            f"Tag #{tag_id} is used by tasks: {', '.join(numbers[:50])}. They would "
+            "lose it. Remove it from them first."
+        )
 
 
 def _contents(project: Project, kind: str, item_id: int) -> list[tuple[int, str]]:
