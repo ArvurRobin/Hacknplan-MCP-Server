@@ -14,6 +14,7 @@ from hacknplan_mcp.items import (
     write_fields,
 )
 from hacknplan_mcp.project import Project
+from hacknplan_mcp.stories import keep_own_place
 
 
 class ChangeSet:
@@ -94,13 +95,16 @@ class ChangeSet:
                 "deletes": True,
             },
         )
-        return item
+        return keep_own_place(self.project, kind, item, fields)
 
-    def update(self, kind: str, item: dict, wanted: dict) -> list[str]:
+    def update(
+        self, kind: str, item: dict, wanted: dict, *more_undo_steps: dict
+    ) -> list[str]:
         """Change fields of an item and return in words what is different now.
 
         'item' is the item as it is now, and 'wanted' has the new values by field.
-        Fields that already have the right value are left out.
+        Fields that already have the right value are left out. 'more_undo_steps' are for
+        what changes together with the item.
         """
         old, new = find_differences(self.project, kind, item, wanted)
         if not new:
@@ -115,5 +119,6 @@ class ChangeSet:
             f"{kind} {item_id}",
             f"Changed {item_label(kind, item)}: {', '.join(notes)}",
             {"set": kind, "id": item_id, "old": old, "new": new},
+            *more_undo_steps,
         )
         return notes

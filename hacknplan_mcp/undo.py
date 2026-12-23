@@ -87,7 +87,10 @@ def _send_request(project: Project, step: dict, text: str) -> str:
 def _restore_fields(project: Project, step: dict, _text: str) -> str:
     """Write old values back. What somebody else has changed since stays as it is."""
     kind = step["set"]
-    item = read_item(project, kind, step["id"])
+    try:
+        item = read_item(project, kind, step["id"])
+    except NotFoundError as error:
+        return str(error)
     current = current_fields(project, kind, item)
     old_values = {}
     changed_since = []

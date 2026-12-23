@@ -15,6 +15,7 @@ from hacknplan_mcp.api_client import HackNPlanApi, _decode_answer
 STORY_CATEGORY = 1
 CATEGORIES = {STORY_CATEGORY: "User story", 2: "Programming", 3: "Bug"}
 STAGES = {1: "Planned", 2: "Completed"}
+BOARDS = {1: "Sprint", 2: "Release"}
 ELEMENT_TYPES = {1: "Object", 2: "System"}
 DATE = "2026-12-23T12:00:00Z"
 
@@ -22,6 +23,7 @@ DATE = "2026-12-23T12:00:00Z"
 LINKS = {
     "categoryId": ("category", CATEGORIES),
     "stageId": ("stage", STAGES),
+    "boardId": ("board", BOARDS),
     "designElementTypeId": ("type", ELEMENT_TYPES),
 }
 
@@ -97,7 +99,7 @@ class FakeHackNPlan(HackNPlanApi):
             "users": [],
             "roles": [],
             "milestones": [],
-            "boards": [{"boardId": 1, "name": "Sprint"}],
+            "boards": _names(BOARDS, "boardId"),
             "boards/1": {"boardId": 1, "name": "Sprint"},
             "boards/1/metrics": self.metrics,
         }
@@ -112,7 +114,7 @@ class FakeHackNPlan(HackNPlanApi):
         match = re.fullmatch(r"workitems/(\d+)/subtasks(?:/(\d+))?", path)
         if match:
             return self._answer_subtasks(method, *match.groups(), body)
-        if re.fullmatch(r"workitems/\d+/comments", path):
+        if re.fullmatch(r"workitems/\d+/(comments|dependencies)", path):
             return 200, {"commentId": 1} if method == "POST" else []
         match = re.fullmatch(r"(workitems|designelements)(?:/(\d+))?", path)
         assert match, f"The imitation doesn't know {method} {path}"
@@ -178,7 +180,7 @@ class FakeHackNPlan(HackNPlanApi):
         return 200, None
 
     def _answer_tasks(self, method, task_id, query, body) -> tuple:
-        """Stories need a category, and converting one doesn't change it."""
+        """Answer requests about tasks. Deleting a story deletes its tasks."""
         if task_id is None and method == "GET":
             story = int(query.get("parentStoryId", 0))
             tasks = [
@@ -193,7 +195,7 @@ class FakeHackNPlan(HackNPlanApi):
             )
             return 200, tasks[int(query.get("offset", 0)) :]
         if task_id is None:
-            return 200, self._show_task(self.add_task(**body))
+            return 200, self._show_task(self.add_task(**self._with_place(body)))
         task_id = int(task_id)
         if task_id not in self.tasks:
             return 404, None
@@ -202,12 +204,38 @@ class FakeHackNPlan(HackNPlanApi):
                 del self.tasks[key]
             del self.tasks[task_id]
         elif method != "GET":
-            if body.get("categoryId", 0) is None:
-                return 400, {"message": "The category does not exist."}
-            if body.get("isStory") is False and self.tasks[task_id]["isStory"]:
-                body = {k: v for k, v in body.items() if k != "categoryId"}
-            self.tasks[task_id].update(body)
+            return self._change_task(task_id, body)
         return 200, self._show_task(task_id) if method == "GET" else None
+
+    def _change_task(self, task_id: int, body: dict) -> tuple:
+        """Stories need a category, and converting one doesn't change it.
+
+        If the board or the design element of a story changes, its tasks follow.
+        """
+        task = self.tasks[task_id]
+        if body.get("categoryId", 0) is None:
+            return 400, {"message": "The category does not exist."}
+        if body.get("isStory") is False and task["isStory"]:
+            body = {k: v for k, v in body.items() if k != "categoryId"}
+        if body.get("parentId") != task["parentId"]:
+            body = self._with_place(body)
+        for field in ("boardId", "designElementId"):
+            if field in body and body[field] != task.get(field):
+                for child in self._tasks_of(task_id):
+                    child[field] = body[field]
+        task.update(body)
+        return 200, None
+
+    def _tasks_of(self, story_id: int) -> list[dict]:
+        return [task for task in self.tasks.values() if task["parentId"] == story_id]
+
+    def _with_place(self, body: dict) -> dict:
+        """Replace board and design element by those of the story, if there is one."""
+        if not body.get("parentId"):
+            return body
+        story = self.tasks[body["parentId"]]
+        place = {field: story.get(field) for field in ("boardId", "designElementId")}
+        return {**body, **place}
 
     def _answer_elements(self, method, element_id, body) -> tuple:
         """Without a description, changes are saved, but the answer is error 500."""
@@ -236,7 +264,15 @@ class FakeHackNPlan(HackNPlanApi):
         task = _with_links(self.tasks[task_id])
         tags = [{"tagId": key, **self.tags[key]} for key in task["tagIds"]]
         parent_id = task["parentId"]
-        return {**task, "workItemId": task_id, "parentStoryId": parent_id, "tags": tags}
+        element_id = task.get("designElementId")
+        element = self._show_element(element_id) if element_id else None
+        return {
+            **task,
+            "workItemId": task_id,
+            "parentStoryId": parent_id,
+            "tags": tags,
+            "designElement": element,
+        }
 
     def _show_element(self, element_id: int) -> dict:
         element = _with_links(self.elements[element_id])

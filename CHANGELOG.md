@@ -1,5 +1,27 @@
 # Changelog
 
+## 1.4.2 (2026-12-24)
+
+This version fixes how tasks in user stories get their board and design element. `config.ini` doesn't need any changes.
+
+Whenever a task joins a story, Hack'n'Plan gives it the board and the design element of the story, and ignores what else was asked for. When a story moves to another board, all of its tasks follow, even those that were somewhere else. The server didn't know this.
+
+### Fixed
+
+- **Creating a task in a story:** it now gets the board and the design element that you asked for. Without a wish, it still follows the story.
+- **Copying a task or a story:** the copies are in the same place as the originals. The same is true for a deleted task that comes back.
+- **Moving a task into a story:** the answer mentions the new board and design element, and taking it back restores the old ones. This only works for changes made with this version or newer.
+- **Moving a story:** taking it back also restores tasks that had a board or design element of their own.
+
+### Also changed
+
+- If a task was deleted in the meantime, taking a change back mentions that and continues with the rest, instead of stopping.
+
+### For developers
+
+- Seven new tests for tasks in stories. The imitation of Hack'n'Plan behaves like the real one here, which was checked first.
+- The new file `stories.py` explains the rules.
+
 ## 1.4.1 (2026-12-23)
 
 This version makes the code easier to read and understand. The tools, their descriptions and their answers are the same as before. `config.ini` doesn't need any changes, and older changes can still be undone.

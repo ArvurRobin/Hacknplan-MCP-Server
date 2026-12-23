@@ -9,6 +9,7 @@ from hacknplan_mcp.errors import InvalidInputError
 from hacknplan_mcp.items import item_path, read_item
 from hacknplan_mcp.project import Project
 from hacknplan_mcp.schema import array, boolean, integer, record, string
+from hacknplan_mcp.stories import place_of_story, steps_for_tasks_of
 from hacknplan_mcp.text import summarize_changes
 from hacknplan_mcp.tools.comments import MAX_COMMENT_LENGTH, add_comment
 from hacknplan_mcp.tools.registry import Tool
@@ -104,7 +105,12 @@ class TaskUpdate:
 
     def apply(self, change: ChangeSet) -> str:
         """Change the task and return in words what is different now."""
-        notes = change.update("task", self._task, self._fields)
+        story_id = self._fields.get("parentId")
+        if story_id and story_id != self._task.get("parentStoryId"):
+            place = place_of_story(self._project, story_id)
+            self._fields = {"parentId": story_id, **place, **self._fields}
+        steps = steps_for_tasks_of(self._project, self._task, self._fields)
+        notes = change.update("task", self._task, self._fields, *steps)
         for link in self._links:
             self._apply_link(change, link)
             notes.append(link.note)
