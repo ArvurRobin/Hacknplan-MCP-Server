@@ -44,7 +44,7 @@ def read_attachment(
     kind, item = find_target(project, task, design_element)
     project.settings.require_read(ITEM_KINDS[kind].area)
     file = _find_file(project, kind, item, attachment)
-    size = file.get("size") or 0
+    size = _announced_size(file)
     if size > MAX_FILE_SIZE:
         raise UnreadableFileError(
             f"{file['name']} is too large to be opened here ({format_size(size)})."
@@ -81,12 +81,17 @@ def describe_attachments(project: Project, kind: str, item_id: int) -> list[str]
     for attachment in read_attachments(project, kind, item_id):
         details = join_parts(
             f"id {attachment['attachmentId']}",
-            format_size(attachment["file"].get("size") or 0),
+            format_size(_announced_size(attachment["file"])),
             author_and_date(attachment),
             separator=", ",
         )
         lines.append(f"- {attachment['file']['name']} ({details})")
     return lines
+
+
+def _announced_size(file: dict) -> int:
+    """Return the size of a file in bytes. Hack'n'Plan only gives it in whole KB."""
+    return (file.get("size") or 0) * 1024
 
 
 def _find_file(project: Project, kind: str, item: dict, wanted: str | None) -> dict:

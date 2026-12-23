@@ -136,7 +136,7 @@ class ServerTest(unittest.TestCase):
 
     def test_version_and_tools(self):
         info = self.send("initialize", {"protocolVersion": "2025-11-25"})
-        self.assertEqual(info["serverInfo"]["version"], "1.4.2")
+        self.assertEqual(info["serverInfo"]["version"], "1.4.3")
         names = [tool["name"] for tool in self.send("tools/list", {})["tools"]]
         self.assertIn("read_attachment", names)
 

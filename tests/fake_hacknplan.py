@@ -39,6 +39,7 @@ class FakeHackNPlan(HackNPlanApi):
         self.subtasks: dict[int, list[dict]] = {}
         self.tags: dict[int, dict] = {}
         self.metrics: dict = {}
+        self.attachments: list[dict] = []
         self.stubborn_moves = 0  # so many moves of subtasks end at the bottom
         self.saves_changes = True
         self._last_id = 0
@@ -114,6 +115,8 @@ class FakeHackNPlan(HackNPlanApi):
         match = re.fullmatch(r"workitems/(\d+)/subtasks(?:/(\d+))?", path)
         if match:
             return self._answer_subtasks(method, *match.groups(), body)
+        if re.fullmatch(r"workitems/\d+/attachments", path):
+            return 200, self.attachments
         if re.fullmatch(r"workitems/\d+/(comments|dependencies)", path):
             return 200, {"commentId": 1} if method == "POST" else []
         match = re.fullmatch(r"(workitems|designelements)(?:/(\d+))?", path)
