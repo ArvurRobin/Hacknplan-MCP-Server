@@ -10,17 +10,18 @@ from collections.abc import Iterator
 from hacknplan_mcp import __version__
 from hacknplan_mcp.errors import ApiError, ConflictError, NotFoundError, ServerError
 from hacknplan_mcp.http_messages import HttpConnection, TooLargeError
+from hacknplan_mcp.type_hints import Any
 
 REQUESTS_PER_PERIOD = 5  # Hack'n'Plan allows five requests per second
 PERIOD = 1.05  # seconds, a little more because not every request travels equally fast
-MAX_ATTEMPTS = 4
-MAX_RETRY_DELAY = 20
+MAX_ATTEMPTS = 4  # for each request, the first one included
+MAX_RETRY_DELAY = 20  # seconds
 KEEP_ALIVE = 50  # seconds, many servers hang up after a minute without requests
 PAGE_SIZE = 100  # the most that Hack'n'Plan returns at once
-MAX_ANSWER_SIZE = 50 * 1024 * 1024
+MAX_ANSWER_SIZE = 50 * 1024 * 1024  # bytes
 
 MAX_REDIRECTS = 3
-REDIRECTS = (301, 302, 303, 307, 308)
+REDIRECTS = (301, 302, 303, 307, 308)  # "the file is somewhere else"
 CHARACTERS_ALLOWED_IN_URLS = "/%:@!$&'()*+,;=~?"
 
 # What people should know about an error, by its HTTP status
@@ -36,7 +37,12 @@ EXPLANATIONS = {
 
 
 class HackNPlanApi:
-    """Sends requests to Hack'n'Plan and decodes the answers."""
+    """Sends requests to Hack'n'Plan and decodes the answers.
+
+    A path is an address inside of the API, for example '/projects/1/boards'. What the
+    methods return is what Hack'n'Plan has answered: usually a dictionary with the
+    fields of an item, or None if there was nothing to say.
+    """
 
     def __init__(self, base_url: str, api_key: str) -> None:
         """Remember where to connect to. The first request opens the connection."""
@@ -55,20 +61,22 @@ class HackNPlanApi:
         never = float("-inf")
         self._sent_at = deque([never] * REQUESTS_PER_PERIOD, REQUESTS_PER_PERIOD)
 
-    def get(self, path: str, **query):
+    def get(self, path: str, **query: object) -> Any:
         """Read something. Keyword arguments become the query string."""
         if query:
             path += "?" + _encode_query(query)
         return self.request("GET", path)
 
-    def get_list(self, path: str, **query) -> list:
+    def get_list(self, path: str, **query: object) -> list:
         """Read a short list. Some arrive as they are, others wrapped in 'items'."""
         answer = self.get(path, **query)
         if isinstance(answer, dict):
             answer = answer.get("items")
         return answer or []
 
-    def iterate_list(self, path: str, max_entries: int, **query) -> Iterator[dict]:
+    def iterate_list(
+        self, path: str, max_entries: int, **query: object
+    ) -> Iterator[dict]:
         """Read a long list page by page, and only as far as the caller needs it."""
         for offset in range(0, max_entries, PAGE_SIZE):
             limit = min(PAGE_SIZE, max_entries - offset)
@@ -77,52 +85,51 @@ class HackNPlanApi:
             if len(page) < limit:
                 return
 
-    def post(self, path: str, body: object = None):
+    def post(self, path: str, body: object = None) -> Any:
         """Create something."""
         return self.request("POST", path, body)
 
-    def put(self, path: str, body: object):
+    def put(self, path: str, body: object) -> Any:
         """Replace something completely."""
         return self.request("PUT", path, body)
 
-    def patch(self, path: str, body: dict):
+    def patch(self, path: str, body: dict) -> Any:
         """Change only the fields that are in the body."""
         return self.request("PATCH", path, body)
 
-    def delete(self, path: str, body: object = None):
+    def delete(self, path: str, body: object = None) -> Any:
         """Delete something."""
         return self.request("DELETE", path, body)
 
-    def request(self, method: str, path: str, body: object = None):
+    def request(self, method: str, path: str, body: object = None) -> Any:
         """Send a request and return the decoded answer.
 
         If something goes wrong on the way, reading is tried again. Writing is not: the
         first attempt may have worked, and nobody wants to have the same task twice.
         """
         payload = None if body is None else json.dumps(body).encode()
-        is_safe_to_repeat = method == "GET"
-        attempt = 0
+        is_reading = method == "GET"
 
+        attempt = 0
         while True:
             attempt += 1
-            attempts_left = attempt < MAX_ATTEMPTS
+            can_try_again = attempt < MAX_ATTEMPTS
             self._respect_rate_limit()
             try:
                 status, headers, answer = self._send(method, path, payload)
             except OSError as error:
                 self.close()
-                if is_safe_to_repeat and attempts_left:
-                    time.sleep(attempt)
-                    continue
-                raise ApiError(_connection_problem(error, is_safe_to_repeat)) from error
-
-            is_busy = status == 429 or (status >= 500 and is_safe_to_repeat)
-            if is_busy and attempts_left:
+                if not (is_reading and can_try_again):
+                    raise ApiError(_connection_problem(error, is_reading)) from error
+                delay = attempt
+            else:
+                # 429 means "too many requests", and from 500 on it's a server problem
+                is_busy = status == 429 or (status >= 500 and is_reading)
+                if not (is_busy and can_try_again):
+                    return _decode_answer(status, answer)
                 wanted_delay = headers.get("retry-after", "")
                 delay = int(wanted_delay) if wanted_delay.isdigit() else 0
-                time.sleep(min(delay or attempt, MAX_RETRY_DELAY))
-                continue
-            return _decode_answer(status, answer)
+            time.sleep(min(delay or attempt, MAX_RETRY_DELAY))
 
     def download(self, url: str, max_bytes: int) -> bytes:
         """Download an attached file from the address that Hack'n'Plan gave for it."""
@@ -219,7 +226,7 @@ def _connection_problem(error: Exception, was_reading: bool) -> str:
     )
 
 
-def _decode_answer(status: int, answer: bytes):
+def _decode_answer(status: int, answer: bytes) -> Any:
     """Return the decoded answer, or raise an error that explains what went wrong."""
     try:
         content = json.loads(answer) if answer.strip() else None

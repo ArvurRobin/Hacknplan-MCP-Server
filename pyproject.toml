@@ -1,0 +1,49 @@
+# Settings for the tools that check the style of the code. The server doesn't need this
+# file. After changing something, run:
+#
+#   black .
+#   ruff check .
+
+[tool.black]
+target-version = ["py38"]
+skip-magic-trailing-comma = true  # what fits into one line is written in one line
+
+[tool.ruff]
+target-version = "py38"
+line-length = 88
+
+[tool.ruff.lint]
+select = [
+    "ANN",  # every function says what it takes and returns
+    "B",    # common mistakes
+    "C4",   # simple comprehensions
+    "C90",  # no function with too many branches
+    "D",    # every module, class and function has a description
+    "E",    # PEP 8
+    "F",    # unused or unknown names
+    "I",    # order of imports
+    "N",    # names
+    "PIE",  # needless code
+    "PLR",  # functions of a reasonable size
+    "RET",  # clear returns
+    "SIM",  # simple expressions
+    "UP",   # current Python
+    "W",    # PEP 8
+]
+ignore = [
+    "ANN401",   # answers of Hack'n'Plan can really be anything
+    "PLR0913",  # tools have as many arguments as they have inputs
+    "PLR2004",  # HTTP statuses are better known as numbers
+]
+
+[tool.ruff.lint.isort]
+split-on-trailing-comma = false
+
+[tool.ruff.lint.pylint]
+max-returns = 8
+
+[tool.ruff.lint.pydocstyle]
+convention = "google"
+
+[tool.ruff.lint.per-file-ignores]
+"tests/*" = ["ANN", "D", "N802", "PLR0911", "SIM117"]

@@ -6,7 +6,7 @@ from hacknplan_mcp.errors import InvalidInputError
 from hacknplan_mcp.items import read_item
 from hacknplan_mcp.project import Project
 from hacknplan_mcp.schema import integer, string
-from hacknplan_mcp.text import parse_date
+from hacknplan_mcp.text import normalize, parse_date
 
 DATE = string("YYYY-MM-DD")
 DESIGN_ELEMENT = string("Name, id or path like 'Weapons > Rifle'")
@@ -41,6 +41,15 @@ def find_design_element(project: Project, wanted: str) -> int:
     if element_id is None:
         raise InvalidInputError("Which design element?")
     return element_id
+
+
+def check_name_is_free(kind: str, name: str, existing_names: list[str]) -> None:
+    """Prevent two items with the same name. Claude couldn't tell them apart."""
+    if normalize(name) in map(normalize, existing_names):
+        raise InvalidInputError(
+            f"There is already a {kind} called '{name}'. "
+            f"To change it, name it as '{kind}'."
+        )
 
 
 def translate_details(kind: str, details: dict) -> dict:

@@ -65,9 +65,7 @@ class UndoLog:
             if number not in changes:
                 changes[number] = RecordedChange(number)
             changes[number].add_line(line)
-        return [
-            changes[number] for number in sorted(changes) if changes[number].entries
-        ]
+        return [change for _, change in sorted(changes.items()) if change.entries]
 
     def prepare(self) -> None:
         """Make sure that the log can be written, before anything is changed."""

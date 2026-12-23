@@ -3,3 +3,6 @@ __pycache__/
 
 # The undo log, if the server runs from this folder
 /data/
+
+# What the style tools remember between two runs
+.ruff_cache/

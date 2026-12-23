@@ -146,6 +146,7 @@ def _read_sheet_files(archive: zipfile.ZipFile) -> dict[str | None, str]:
     files = {}
     for event, _, link in _read_xml(archive, "xl/_rels/workbook.xml.rels"):
         if event == "end":
+            # A path starts at the top of the archive or in the folder "xl"
             target = link.get("Target") or ""
             is_absolute = target.startswith("/")
             path = target.lstrip("/") if is_absolute else f"xl/{target}"
@@ -199,8 +200,7 @@ def _read_xml(
     """Read an XML file bit by bit. Return event, name without namespace and element."""
     if archive.getinfo(name).file_size > MAX_UNPACKED_SIZE:
         raise UnreadableFileError("This document is too large to be opened here.")
-    with archive.open(name) as xml_file:
-        _reject_doctype(xml_file)
+    _reject_doctype(archive, name)
     parents: list[ElementTree.Element] = []
     with archive.open(name) as xml_file:
         for event, element in ElementTree.iterparse(xml_file, ("start", "end")):
@@ -215,7 +215,7 @@ def _read_xml(
                 parents[-1].remove(element)
 
 
-def _reject_doctype(xml_file: zipfile.ZipExtFile) -> None:
+def _reject_doctype(archive: zipfile.ZipFile, name: str) -> None:
     """Stop if an XML file has a DOCTYPE.
 
     Only there can a file define abbreviations that grow to gigabytes when they are
@@ -237,11 +237,12 @@ def _reject_doctype(xml_file: zipfile.ZipExtFile) -> None:
     parser = expat.ParserCreate()
     parser.StartDoctypeDeclHandler = found_doctype
     parser.StartElementHandler = found_content
-    while not has_content:
-        chunk = xml_file.read(CHUNK_SIZE)
-        parser.Parse(chunk, not chunk)
-        if not chunk:
-            return
+    with archive.open(name) as xml_file:
+        while not has_content:
+            chunk = xml_file.read(CHUNK_SIZE)
+            parser.Parse(chunk, not chunk)
+            if not chunk:
+                return
 
 
 def _join_lines(lines: Iterable[str]) -> str:
@@ -260,14 +261,14 @@ def _join_lines(lines: Iterable[str]) -> str:
 def main() -> int:
     """Read a document from the input and write its text to the output."""
     resource.setrlimit(resource.RLIMIT_DATA, (MAX_MEMORY, MAX_MEMORY))
-    exit_code = 0
+    exit_code = EXIT_UNREADABLE
     try:
         text = read_office_file(sys.stdin.buffer.read())
+        exit_code = 0
     except UnreadableFileError as error:
-        text, exit_code = str(error), EXIT_UNREADABLE
+        text = str(error)
     except MemoryError:
         text = "This document is too large to be opened here."
-        exit_code = EXIT_UNREADABLE
     sys.stdout.buffer.write(text.encode("utf-8", "replace"))
     return exit_code
 

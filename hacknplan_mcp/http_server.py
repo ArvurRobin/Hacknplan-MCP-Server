@@ -13,6 +13,7 @@ import json
 import os
 import re
 import socket
+from io import BufferedReader
 
 from hacknplan_mcp.application import Application, log, log_exception
 from hacknplan_mcp.http_messages import HttpError, read_body, read_head, send_message
@@ -24,8 +25,8 @@ try:  # the function behind hmac.compare_digest, which would load 2 MB of OpenSS
 except ImportError:
     from hmac import compare_digest
 
-ENDPOINT = "/mcp"
-MAX_REQUEST_SIZE = 1024 * 1024
+ENDPOINT = "/mcp"  # the path in the address that Claude knows
+MAX_REQUEST_SIZE = 1024 * 1024  # bytes
 REQUEST_TIMEOUT = 20  # seconds
 SYSTEMD_SOCKET = 3  # systemd always hands over the open port under this number
 ALLOWED_WEBSITES = (
@@ -38,11 +39,9 @@ def serve(application: Application) -> None:
     listener, was_woken_up = _open_port(application)
     while True:
         settings = application.settings
-        quiet_minutes = (
-            settings.sleep_after_minutes if settings else DEFAULT_QUIET_MINUTES
-        )
-        can_sleep = was_woken_up and quiet_minutes > 0
-        listener.settimeout(quiet_minutes * 60 if can_sleep else None)
+        minutes = settings.sleep_after_minutes if settings else DEFAULT_QUIET_MINUTES
+        can_sleep = was_woken_up and minutes > 0
+        listener.settimeout(minutes * 60 if can_sleep else None)
         try:
             connection, _ = listener.accept()
         except socket.timeout:
@@ -72,11 +71,9 @@ def _handle_connection(application: Application, connection: socket.socket) -> N
     connection.settimeout(REQUEST_TIMEOUT)
     with connection.makefile("rb") as stream:
         try:
-            first_line, headers = read_head(stream)
-            body = read_body(stream, headers, MAX_REQUEST_SIZE)
-            method, path, _ = first_line
-        except (HttpError, ValueError) as error:
-            _send_reply(connection, Reply(getattr(error, "status", 400), None))
+            method, path, headers, body = _read_request(stream)
+        except HttpError as error:
+            _send_reply(connection, Reply(error.status, None))
             # The other side only sees the answer after it has sent everything
             connection.shutdown(socket.SHUT_WR)
             connection.settimeout(2)
@@ -86,11 +83,21 @@ def _handle_connection(application: Application, connection: socket.socket) -> N
     try:
         application.refresh()
         reply = _refuse(application, method, path, headers)
-        reply = reply or _answer(application, headers, body)
+        if reply is None:
+            reply = _answer(application, headers, body)
     except Exception:  # a mistake in this program must not stop it
         log_exception()
         reply = Reply(500, None)
     _send_reply(connection, reply)
+
+
+def _read_request(stream: BufferedReader) -> tuple[str, str, dict[str, str], bytes]:
+    """Return the method, the path, the headers and the content of a request."""
+    first_line, headers = read_head(stream)
+    if len(first_line) != 3:
+        raise HttpError("the request isn't HTTP")
+    method, path, _version = first_line
+    return method, path, headers, read_body(stream, headers, MAX_REQUEST_SIZE)
 
 
 def _answer(application: Application, headers: dict[str, str], body: bytes) -> Reply:

@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from hacknplan_mcp.project import Project
-from hacknplan_mcp.text import format_amount, format_date, join_parts, nested
+from hacknplan_mcp.text import format_amount, format_date, join_parts, labeled, nested
 
 CLOSED_STATUSES = ("closed", "completed")
 
@@ -19,13 +19,16 @@ def is_closed_task(task: dict) -> bool:
 
 
 def describe_task(project: Project, task: dict) -> str:
-    """Describe a task in one line."""
+    """Describe a task in one line.
+
+    For example: '#17 Double jump | Planned | Programming | board: Sprint 1 | 2/5 h'.
+    """
     estimated = task.get("estimatedCost")
     logged = task.get("loggedCost")
-    design_element = nested(task, "designElement", "name")
+    effort = ""
+    if estimated or logged:
+        effort = f"{format_amount(logged)}/{project.effort(estimated)}"
     story_mark = " (story)" if task.get("isStory") else ""
-    story_id = task.get("parentStoryId")
-    due_date = format_date(task.get("dueDate"))
     tags = ", ".join(tag["name"] for tag in task.get("tags") or [])
     members = " ".join(
         f"@{member['user']['username']}" for member in task.get("assignedUsers") or []
@@ -36,14 +39,13 @@ def describe_task(project: Project, task: dict) -> str:
         nested(task, "category", "name"),
         nested(task, "importanceLevel", "name"),
         f"board: {nested(task, 'board', 'name') or 'backlog'}",
-        design_element and f"design: {design_element}",
-        story_id and f"story #{story_id}",
-        (estimated or logged)
-        and f"{format_amount(logged)}/{format_amount(estimated)} {project.unit}",
-        due_date and f"due {due_date}",
-        tags and f"tags: {tags}",
+        labeled("design: ", nested(task, "designElement", "name")),
+        labeled("story #", task.get("parentStoryId")),
+        effort,
+        labeled("due ", format_date(task.get("dueDate"))),
+        labeled("tags: ", tags),
         members,
-        task.get("isBlocked") and "BLOCKED",
+        "BLOCKED" if task.get("isBlocked") else "",
     )
 
 

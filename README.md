@@ -1,6 +1,6 @@
 # Hack'n'Plan server for Claude
 
-Lets Claude work with your Hack'n'Plan projects. It runs on your own Linux server and sleeps when nobody needs it. This is version 1.4.0 ([what changed](CHANGELOG.md)).
+Lets Claude work with your Hack'n'Plan projects. It runs on your own Linux server and sleeps when nobody needs it. This is version 1.4.1 ([what changed](CHANGELOG.md)).
 
 ## Quick start (Ubuntu and Debian)
 
@@ -49,6 +49,7 @@ The same steps with explanations, Caddy and Apache are under [Setup in detail](#
 | `hacknplan_mcp/` | The program. Python 3.8 or newer, no extra packages needed. See [Reading the code](#reading-the-code). |
 | `CHANGELOG.md` | What changed in each version. |
 | `tests/` | Automatic tests. The server doesn't need them. |
+| `pyproject.toml` | Settings for the tools that check the style of the code. The server doesn't need them. |
 
 What Claude can do:
 
@@ -216,6 +217,17 @@ sudo bash /opt/hacknplan-mcp/install.sh --remove
 
 A request from Claude passes these files in `hacknplan_mcp/` from top to bottom. Every function has a short description of what it does.
 
+These words appear everywhere in the code:
+
+| Word | What it means |
+| --- | --- |
+| item | A task, board, milestone, design element or tag. It's a dictionary, just as Hack'n'Plan has sent it. |
+| kind | What sort of item it is, for example `"board"`. `ITEM_KINDS` in `items.py` lists all of them. |
+| fields | The values of an item, with the names that Hack'n'Plan uses, for example `{"stageId": 3}`. |
+| change | Everything that one call of a tool has changed. It has a number and can be taken back as a whole. |
+| step | One part of a change. The undo log knows how to take it back. The types are listed at the top of `undo.py`. |
+| path | An address inside of the API, for example `/projects/1/boards`. |
+
 | File | What it does |
 | --- | --- |
 | `http_server.py` | Receives the request and checks the secret key. |
@@ -235,11 +247,29 @@ These help them:
 | `cli.py`, `settings.py`, `webserver_config.py` | Commands, `config.ini`, settings for nginx, Apache and Caddy. |
 | `http_messages.py` | Reads and sends HTTP, for requests from Claude and to Hack'n'Plan. |
 | `file_reader.py`, `office_text.py`, `image_scaler.py` | Turn attachments into text or images. |
-| `schema.py`, `matching.py`, `ordering.py`, `text.py` and others | Check inputs, find names, sort lists, format dates. |
+| `rendering.py`, `text.py` | Put tasks, dates, amounts and so on into words. |
+| `schema.py`, `matching.py`, `ordering.py` and others | Check inputs, find names, sort lists. |
 
 A good place to start is `tools/tags.py`, a short and complete tool. It checks the whole request first, then changes something inside of `with ChangeSet(project)`, and the undo works by itself.
 
+As an example, this happens when Claude renames a tag:
+
+1. `http_server.py` checks the key, and `protocol.py` finds out that Claude wants to call `save_tags`.
+2. `registry.py` checks the input, finds the project and calls the function `save_tags` in `tools/tags.py`.
+3. `save_tags` looks up the tag by its name (`project.py`) and makes sure that the new name is free.
+4. `change.update(...)` compares old and new, sends what is different (`items.py`, `api_client.py`) and writes the old name to the undo log.
+5. `change.report(...)` returns the answer, with the number that `undo_change` needs.
+
 To add a tool, write a function with the `@Tool` decorator in a file in `tools/`. Claude reads the docstring of the function as its description. A new file also has to be listed in `tools/__init__.py`.
+
+The code follows the usual Python style (PEP 8 and PEP 257) with type hints. Two tools check that, with the settings in `pyproject.toml`. The server itself doesn't need them:
+
+```
+pip install black ruff
+black . && ruff check .
+```
+
+Some modules are only imported where they are needed, or avoided completely. A comment says so each time, because it keeps the server small and quick to start.
 
 Run the tests after every change. They need nothing but Python, take about 15 seconds and never contact Hack'n'Plan:
 

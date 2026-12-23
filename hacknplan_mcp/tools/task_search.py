@@ -11,7 +11,7 @@ from hacknplan_mcp.items import item_path, read_item
 from hacknplan_mcp.project import Project
 from hacknplan_mcp.rendering import author_and_date, describe_task, section
 from hacknplan_mcp.schema import array, integer, string
-from hacknplan_mcp.text import format_date, join_parts
+from hacknplan_mcp.text import format_date, join_parts, labeled
 from hacknplan_mcp.tools.attachments import describe_attachments
 from hacknplan_mcp.tools.comments import describe_comments
 from hacknplan_mcp.tools.registry import Tool
@@ -53,7 +53,7 @@ def find_tasks(
     from top to bottom, stage by stage.
     """
     task_filter = TaskFilter(project, filters)
-    wanted = limit + 1  # one more shows whether there are more
+    wanted = limit + 1  # the extra one shows whether there are more
     if sort == "updated":
         found = heapq.nlargest(wanted, task_filter.find(**NEWEST_FIRST), last_change)
     elif sort == "position":
@@ -115,14 +115,12 @@ def _describe_details(project: Project, task: dict) -> list[str]:
     """Describe a task with all of its parts."""
     task_id = task["workItemId"]
     path = item_path(project, "task", task_id)
-    updated = format_date(task.get("updateDate"))
-    starts = format_date(task.get("startDate"))
     lines = [
         describe_task(project, task),
         join_parts(
             f"created by {author_and_date(task)}",
-            updated and f"changed {updated}",
-            starts and f"starts {starts}",
+            labeled("changed ", format_date(task.get("updateDate"))),
+            labeled("starts ", format_date(task.get("startDate"))),
             separator=", ",
         ),
         "Description:",
@@ -140,11 +138,11 @@ def _describe_details(project: Project, task: dict) -> list[str]:
         children = project.tasks(MAX_TASKS_OF_A_STORY, parentStoryId=task_id)
         lines += section("Tasks", [describe_task(project, child) for child in children])
     if task.get("hasDependencies") or task.get("isBlocked"):
-        dependencies = project.api.get_list(f"{path}/dependencies")
-        lines += section(
-            "Depends on",
-            [describe_task(project, entry["workItem"]) for entry in dependencies],
-        )
+        dependencies = [
+            describe_task(project, entry["workItem"])
+            for entry in project.api.get_list(f"{path}/dependencies")
+        ]
+        lines += section("Depends on", dependencies)
     if task.get("loggedCost"):
         lines += section("Logged time", describe_time_entries(project, task_id))
     lines += section("Comments", describe_comments(project, "task", task_id))

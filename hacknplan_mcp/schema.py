@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 
 from hacknplan_mcp.errors import InvalidInputError
+from hacknplan_mcp.type_hints import Any
 
 MAX_LIST_LENGTH = 50
 MAX_NUMBER = 2**31 - 1  # the largest id that Hack'n'Plan can have
@@ -13,7 +14,9 @@ MAX_NUMBER = 2**31 - 1  # the largest id that Hack'n'Plan can have
 # Describing inputs
 
 
-def string(description: str = "", choices: tuple[str, ...] = (), max_length: int = 0):
+def string(
+    description: str = "", choices: tuple[str, ...] = (), max_length: int = 0
+) -> dict:
     """Describe a text, optionally one of several choices."""
     return _describe("string", description, enum=[*choices], maxLength=max_length)
 
@@ -48,7 +51,7 @@ def record(properties: dict, required: tuple[str, ...] = ()) -> dict:
     }
 
 
-def _describe(value_type: str, description: str, **limits) -> dict:
+def _describe(value_type: str, description: str, **limits: object) -> dict:
     """Build a description. Everything that is empty is left out."""
     schema = {"type": value_type, "description": description, **limits}
     return {name: value for name, value in schema.items() if value}
@@ -57,14 +60,14 @@ def _describe(value_type: str, description: str, **limits) -> dict:
 # Checking inputs
 
 
-def check_input(schema: dict, value: object, location: str = ""):
+def check_input(schema: dict, value: object, location: str = "") -> Any:
     """Check a value against its description and return it in the right type.
 
     Harmless differences are corrected: "42" or "#42" instead of 42, a single value
-    instead of a list, or a list that was packed into a text.
+    instead of a list, or a list that was packed into a text. 'location' says where the
+    value is, for the error message: 'tasks[2].title'.
     """
-    check = _CHECKS[schema["type"]]
-    return check(schema, value, location)
+    return _CHECKS[schema["type"]](schema, value, location)
 
 
 def _check_object(schema: dict, value: object, location: str) -> dict:
@@ -156,7 +159,7 @@ def _check_boolean(_schema: dict, value: object, location: str) -> bool:
     return text == "true"
 
 
-def _unpack_json(value: object):
+def _unpack_json(value: object) -> object:
     """Decode a list or an object that arrived as text."""
     if isinstance(value, str) and value.lstrip()[:1] in ("[", "{"):
         try:

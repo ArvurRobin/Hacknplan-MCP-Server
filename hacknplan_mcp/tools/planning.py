@@ -8,8 +8,12 @@ from hacknplan_mcp.items import id_of_item, item_label, read_item, set_closed
 from hacknplan_mcp.project import Project
 from hacknplan_mcp.rendering import is_closed_task
 from hacknplan_mcp.schema import boolean, string
-from hacknplan_mcp.text import normalize
-from hacknplan_mcp.tools.inputs import DETAIL_INPUTS, translate_details
+from hacknplan_mcp.text import summarize_changes
+from hacknplan_mcp.tools.inputs import (
+    DETAIL_INPUTS,
+    check_name_is_free,
+    translate_details,
+)
 from hacknplan_mcp.tools.registry import Tool
 from hacknplan_mcp.tools.task_filter import MAX_SEARCHED_TASKS
 from hacknplan_mcp.undo import restore_value, undoes
@@ -42,10 +46,8 @@ def save_board(
     """
     fields = translate_details("board", details)
     if "milestone" in details:
-        milestone = details["milestone"].strip()
-        fields["milestoneId"] = (
-            project.id_of("milestone", milestone) if milestone else None
-        )
+        name = details["milestone"].strip()
+        fields["milestoneId"] = project.id_of("milestone", name) if name else None
     item = _find_item(project, "board", board, fields, status)
     with ChangeSet(project) as change:
         item, notes = _save_item(change, "board", item, fields, status)
@@ -95,12 +97,8 @@ def _find_item(
         raise InvalidInputError(
             f"Give a 'name' to create a {kind}, or name an existing '{kind}'."
         )
-    existing_names = [normalize(entry["name"]) for entry in project.entries(kind)]
-    if normalize(fields["name"]) in existing_names:
-        raise InvalidInputError(
-            f"There is already a {kind} called '{fields['name']}'. "
-            f"To change it, name it as '{kind}'."
-        )
+    existing_names = [entry["name"] for entry in project.entries(kind)]
+    check_name_is_free(kind, fields["name"], existing_names)
     return None
 
 
@@ -108,18 +106,14 @@ def _check_nothing_is_open(project: Project, kind: str, item: dict) -> None:
     """Make sure that no open tasks or boards get lost when their container closes."""
     item_id = id_of_item(kind, item)
     if kind == "board":
+        contents = "tasks"
         tasks = project.tasks(MAX_SEARCHED_TASKS, boardId=item_id)
-        open_items = [
-            f"#{task['workItemId']}" for task in tasks if not is_closed_task(task)
-        ]
+        open_items = [f"#{t['workItemId']}" for t in tasks if not is_closed_task(t)]
     else:
-        open_items = [
-            board["name"]
-            for board in project.entries("board")
-            if board.get("milestoneId") == item_id and not board.get("closingDate")
-        ]
+        contents = "boards"
+        boards = project.boards_of(item_id)
+        open_items = [b["name"] for b in boards if not b.get("closingDate")]
     if open_items:
-        contents = "tasks" if kind == "board" else "boards"
         raise InvalidInputError(
             f"{item['name']} still has open {contents}: {', '.join(open_items[:50])}. "
             "Close them or move them somewhere else first."
@@ -155,17 +149,14 @@ def _set_default(change: ChangeSet, board: dict, should_be_default: bool) -> lis
     """Make a board the default board, or stop that."""
     project = change.project
     board_id = board["boardId"]
-    old_default_id = project.default_board_id()
-    if should_be_default == (old_default_id == board_id):
+    old_id = project.default_board_id()
+    if should_be_default == (old_id == board_id):
         return []
-    new_default_id = board_id if should_be_default else None
-    set_default_board(project, new_default_id)
+    new_id = board_id if should_be_default else None
+    set_default_board(project, new_id)
     note = "now the default board" if should_be_default else "not the default board"
-    change.record(
-        f"board {board_id}",
-        f"{item_label('board', board)}: {note}",
-        {"default_board": project.id, "old": old_default_id, "new": new_default_id},
-    )
+    undo_step = {"default_board": project.id, "old": old_id, "new": new_id}
+    change.record_note("board", board, note, undo_step)
     return [note]
 
 
@@ -181,9 +172,8 @@ def set_default_board(project: Project, board_id: int | None) -> None:
 
 def _describe_result(kind: str, item: dict, notes: list[str]) -> str:
     """Say what happened to a board or milestone."""
-    item_id = id_of_item(kind, item)
-    changes = ", ".join(notes) or "nothing to change"
-    return f"{kind.capitalize()} {item['name']} (id {item_id}): {changes}"
+    title = f"{kind.capitalize()} {item['name']} (id {id_of_item(kind, item)})"
+    return summarize_changes(title, notes)
 
 
 @undoes("closed")

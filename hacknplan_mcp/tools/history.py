@@ -93,14 +93,12 @@ def _choose_change(changes: list[RecordedChange], number: int | None) -> Recorde
     """Return the change with this number, or the latest one."""
     if number is None:
         candidates = [change for change in changes if not change.is_undone]
-        if not candidates:
-            raise InvalidInputError("There is nothing to take back.")
+        problem = "There is nothing to take back."
     else:
         candidates = [change for change in changes if change.number == number]
-        if not candidates:
-            raise InvalidInputError(
-                f"Change {number} isn't in the log. list_changes shows what is."
-            )
+        problem = f"Change {number} isn't in the log. list_changes shows what is."
+    if not candidates:
+        raise InvalidInputError(problem)
 
     chosen = candidates[-1]
     if chosen.is_undone:
@@ -154,7 +152,8 @@ def _check_nothing_happened_since(
     for change in reversed(changes):
         if change.number <= chosen.number:
             return
-        if not change.is_undone and any(e["item"] in items for e in change.entries):
+        changed_items = {entry["item"] for entry in change.entries}
+        if not change.is_undone and changed_items & items:
             raise InvalidInputError(
                 f"Change {change.number} changed the same item later. "
                 "Take that one back first."

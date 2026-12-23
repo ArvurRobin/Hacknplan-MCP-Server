@@ -12,9 +12,15 @@ import select
 import socket
 from io import BufferedReader
 
+# Only type checkers need this. At runtime, 'ssl' is loaded when it's needed.
+TYPE_CHECKING = False
+if TYPE_CHECKING:
+    import ssl
+
 MAX_LINE_LENGTH = 65536
 MAX_HEADERS = 100
 TIMEOUT = 30  # seconds
+STATUSES_WITHOUT_CONTENT = (204, 304)  # "No Content" and "Not Modified"
 
 
 class HttpError(OSError):
@@ -48,34 +54,45 @@ class HttpConnection:
     def exchange(
         self, method: str, path: str, headers: dict, body: bytes | None, max_size: int
     ) -> tuple[int, dict[str, str], bytes]:
-        """Send a request. Return the status, the headers and the content."""
+        """Send a request. Return the status, the headers and the content.
+
+        If the content is larger than 'max_size' bytes, this raises TooLargeError.
+        """
         headers = {"Host": self._host, "Accept-Encoding": "identity", **headers}
         if body or method in ("POST", "PUT", "PATCH"):
             headers["Content-Length"] = len(body or b"")
         send_message(self._socket, f"{method} {path} HTTP/1.1", headers, body or b"")
 
-        status = 100
-        while 100 <= status < 200:  # these only announce the real answer
-            first_line, answer_headers = read_head(self._stream)
-            if len(first_line) < 2 or not first_line[1].isdigit():
-                raise HttpError("the answer isn't HTTP")
-            status = int(first_line[1])
-
-        connection_header = answer_headers.get("connection", "").lower()
-        # Old servers (HTTP/1.0) hang up after every answer
-        stays_open = first_line[0] == "HTTP/1.1" and "close" not in connection_header
-        if status in (204, 304):  # these never have a content
+        version, status, answer_headers = self._read_answer_head()
+        if status in STATUSES_WITHOUT_CONTENT:
             content = b""
         elif answer_headers.keys() & {"content-length", "transfer-encoding"}:
             content = read_body(self._stream, answer_headers, max_size)
-        else:  # it ends when the other side hangs up
-            stays_open = False
-            content = self._stream.read(max_size + 1)
-            if len(content) > max_size:
-                raise TooLargeError("the content is too large")
-        if not stays_open:
+        else:
+            content = self._read_until_the_end(max_size)
+
+        will_hang_up = "close" in answer_headers.get("connection", "").lower()
+        if will_hang_up or version != "HTTP/1.1":  # older versions always hang up
             self.close()
         return status, answer_headers, content
+
+    def _read_answer_head(self) -> tuple[str, int, dict[str, str]]:
+        """Return the version of HTTP, the status and the headers of an answer."""
+        while True:
+            first_line, headers = read_head(self._stream)
+            if len(first_line) < 2 or not first_line[1].isdigit():
+                raise HttpError("the answer isn't HTTP")
+            version, status = first_line[0], int(first_line[1])
+            if status >= 200:  # a lower one only announces the real answer
+                return version, status, headers
+
+    def _read_until_the_end(self, max_size: int) -> bytes:
+        """Read a content of unknown size. It ends when the other side hangs up."""
+        content = self._stream.read(max_size + 1)  # one more shows if it's too large
+        self.close()
+        if len(content) > max_size:
+            raise TooLargeError("the content is too large")
+        return content
 
     def is_usable(self) -> bool:
         """Return whether another request can be sent.
@@ -96,7 +113,7 @@ class HttpConnection:
 
 
 @functools.lru_cache
-def _tls_context():
+def _tls_context() -> ssl.SSLContext:
     """Prepare the encryption. This takes several MB, so it waits until it's needed.
 
     Linux has a folder with about 150 certificates. If OpenSSL may look into it by
@@ -154,7 +171,10 @@ def read_body(stream: BufferedReader, headers: dict[str, str], max_size: int) ->
 def _read_exactly(
     stream: BufferedReader, size_text: str, base: int, max_size: int
 ) -> bytes:
-    """Read as many bytes as the other side has announced."""
+    """Read as many bytes as the other side has announced.
+
+    The size is a text that comes from the other side, so it may contain anything.
+    """
     try:
         size = int(size_text, base)
     except ValueError:

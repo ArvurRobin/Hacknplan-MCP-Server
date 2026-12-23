@@ -8,7 +8,7 @@ from hacknplan_mcp.items import ITEM_KINDS, item_path, read_item
 from hacknplan_mcp.project import NAME_LISTS, Project
 from hacknplan_mcp.rendering import is_closed_stage
 from hacknplan_mcp.schema import string
-from hacknplan_mcp.text import format_amount, format_period, join_parts, nested
+from hacknplan_mcp.text import format_period, join_parts, labeled, nested
 from hacknplan_mcp.tools.inputs import DESIGN_ELEMENT, find_design_element
 from hacknplan_mcp.tools.registry import PROJECT_INPUT, Tool
 
@@ -37,11 +37,7 @@ def get_project(context: Context, project: str = "") -> str:
 
 @Tool(
     title="Show progress",
-    inputs={
-        "board": string(),
-        "milestone": string(),
-        "design_element": DESIGN_ELEMENT,
-    },
+    inputs={"board": string(), "milestone": string(), "design_element": DESIGN_ELEMENT},
 )
 def get_progress(
     project: Project, board: str = "", milestone: str = "", design_element: str = ""
@@ -88,7 +84,7 @@ def _introduce_container(
     item_id = project.id_of(kind, wanted)
     item = read_item(project, kind, item_id)
     title = join_parts(
-        item["name"], format_period(item), item.get("closingDate") and "closed"
+        item["name"], format_period(item), "closed" if item.get("closingDate") else ""
     )
     lines = [title, item.get("description") or "", item.get("generalInfo") or ""]
     return item_path(project, kind, item_id), lines
@@ -153,14 +149,15 @@ def _describe_containers(project: Project, kind: str) -> list[str]:
     id_field = NAME_LISTS[kind].id_field
     lines = []
     for entry in project.entries(kind):
-        milestone_id = entry.get("milestoneId") if kind == "board" else None
-        milestone = milestone_id and project.name_of("milestone", milestone_id)
+        milestone = ""
+        if kind == "board" and entry.get("milestoneId"):
+            milestone = project.name_of("milestone", entry["milestoneId"])
         description = join_parts(
             f"{entry['name']} (id {entry[id_field]})",
             format_period(entry),
-            milestone and f"milestone: {milestone}",
-            entry.get("isDefault") and "default board",
-            entry.get("closingDate") and "closed",
+            labeled("milestone: ", milestone),
+            "default board" if entry.get("isDefault") else "",
+            "closed" if entry.get("closingDate") else "",
         )
         lines.append(f"- {description}")
     return lines or ["none"]
@@ -171,13 +168,11 @@ def _describe_metrics(project: Project, metrics: dict) -> str:
     total = _count_tasks(metrics)
     closed = metrics.get("closedWorkItems") or 0
     percentage = f" ({100 * closed // total}%)" if total else ""
-    estimated = format_amount(_estimated_cost(metrics))
-    logged = format_amount(metrics.get("loggedCost"))
-    remaining = format_amount(metrics.get("remainingCost"))
-    unit = project.unit
     return (
-        f"{closed} of {total} tasks done{percentage} | estimated {estimated} {unit}, "
-        f"logged {logged} {unit}, remaining {remaining} {unit}"
+        f"{closed} of {total} tasks done{percentage}"
+        f" | estimated {project.effort(_estimated_cost(metrics))}"
+        f", logged {project.effort(metrics.get('loggedCost'))}"
+        f", remaining {project.effort(metrics.get('remainingCost'))}"
     )
 
 

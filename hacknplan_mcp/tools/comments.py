@@ -48,7 +48,7 @@ def save_comment(
         return change.report(f"Added comment {comment_id} to {label}")
 
     item_id = id_of_item(kind, item)
-    path = f"{item_path(project, kind, item_id)}/comments/{comment}"
+    path = item_path(project, kind, item_id, "comments", comment)
     old_text = _own_comment(project, kind, item, comment)["text"]
     if old_text == text:
         return f"Comment {comment} already has this text."
@@ -64,7 +64,7 @@ def add_comment(change: ChangeSet, kind: str, item: dict, text: str) -> int:
     """Write a new comment and return its id."""
     project = change.project
     item_id = id_of_item(kind, item)
-    path = f"{item_path(project, kind, item_id)}/comments"
+    path = item_path(project, kind, item_id, "comments")
     comment_id = project.api.post(path, text)["commentId"]
     # For design elements the API spells this one address without an 's'
     deletion_path = path.replace("/designelements/", "/designelement/")
@@ -78,7 +78,7 @@ def add_comment(change: ChangeSet, kind: str, item: dict, text: str) -> int:
 
 def read_comments(project: Project, kind: str, item_id: int) -> list[dict]:
     """Return all comments, the oldest one first."""
-    path = f"{item_path(project, kind, item_id)}/comments"
+    path = item_path(project, kind, item_id, "comments")
     comments = project.api.iterate_list(path, MAX_COMMENTS)
     return sorted(comments, key=lambda comment: comment["creationDate"])
 
@@ -98,17 +98,20 @@ def describe_comments(project: Project, kind: str, item_id: int) -> list[str]:
 def _own_comment(project: Project, kind: str, item: dict, comment_id: int) -> dict:
     """Return a comment that the user may edit."""
     item_id = id_of_item(kind, item)
-    for comment in read_comments(project, kind, item_id):
-        if comment["commentId"] != comment_id:
-            continue
-        author = author_of(comment)
-        if author.get("id") != project.current_user_id():
-            raise InvalidInputError(
-                f"Comment {comment_id} was written by {author.get('username')}, and "
-                "Hack'n'Plan only lets the author change it."
-            )
-        return comment
-    raise InvalidInputError(f"{item_label(kind, item)} has no comment {comment_id}.")
+    comments = read_comments(project, kind, item_id)
+    comments_by_id = {comment["commentId"]: comment for comment in comments}
+    comment = comments_by_id.get(comment_id)
+    if comment is None:
+        raise InvalidInputError(
+            f"{item_label(kind, item)} has no comment {comment_id}."
+        )
+    author = author_of(comment)
+    if author.get("id") != project.current_user_id():
+        raise InvalidInputError(
+            f"Comment {comment_id} was written by {author.get('username')}, and "
+            "Hack'n'Plan only lets the author change it."
+        )
+    return comment
 
 
 @undoes("comment")

@@ -9,9 +9,9 @@ from hacknplan_mcp.cache import ExpiringCache
 from hacknplan_mcp.design_tree import DesignElement, build_design_tree
 from hacknplan_mcp.errors import InvalidInputError
 from hacknplan_mcp.matching import find_match
-from hacknplan_mcp.text import normalize
+from hacknplan_mcp.text import format_amount, normalize
 
-# Only for type checkers. Importing 'typing' would cost memory at every start.
+# Only for type checkers. At runtime, the two modules can't import each other.
 TYPE_CHECKING = False
 if TYPE_CHECKING:
     from hacknplan_mcp.context import Context
@@ -43,9 +43,13 @@ class Project:
         self.path = f"/projects/{self.id}"
         self.is_closed = bool(data.get("closingDate"))
         self.counts_hours = "hour" in str(data.get("costMetric")).lower()
-        self.unit = "h" if self.counts_hours else "pt"
+        self._unit = "h" if self.counts_hours else "pt"
         self.undo_log = context.undo_log
         self._cache = ExpiringCache()
+
+    def effort(self, value: float | None) -> str:
+        """Write an estimate or logged time with the unit of the project: '2.5 h'."""
+        return f"{format_amount(value)} {self._unit}"
 
     # Names and ids
 
@@ -58,9 +62,8 @@ class Project:
     def id_of(self, kind: str, wanted: object) -> int:
         """Find the id of a stage, tag, board and so on by its name."""
         id_field = NAME_LISTS[kind].id_field
-        candidates = [
-            (entry[id_field], entry.get("name") or "") for entry in self.entries(kind)
-        ]
+        entries = self.entries(kind)
+        candidates = [(entry[id_field], entry.get("name") or "") for entry in entries]
         return find_match(kind, candidates, wanted)
 
     def name_of(self, kind: str, entry_id: int) -> str:
@@ -77,6 +80,11 @@ class Project:
         if normalize(wanted) in ("", "backlog"):
             return None
         return self.id_of("board", wanted)
+
+    def boards_of(self, milestone_id: int) -> list[dict]:
+        """Return the boards that belong to a milestone, closed ones included."""
+        boards = self.entries("board")
+        return [board for board in boards if board.get("milestoneId") == milestone_id]
 
     def default_board_id(self) -> int | None:
         """Return the board that Hack'n'Plan opens first."""
@@ -108,7 +116,7 @@ class Project:
 
     # Tasks
 
-    def tasks(self, max_tasks: int, **query) -> Iterator[dict]:
+    def tasks(self, max_tasks: int, **query: object) -> Iterator[dict]:
         """Read tasks page by page. The query uses the parameter names of the API."""
         return self.api.iterate_list(f"{self.path}/workitems", max_tasks, **query)
 

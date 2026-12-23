@@ -40,7 +40,9 @@ class ChangeSet:
         self._undo_log.prepare()
         return self
 
-    def __exit__(self, _error_type, error: BaseException | None, _traceback) -> None:
+    def __exit__(
+        self, _error_type: object, error: BaseException | None, _traceback: object
+    ) -> None:
         """Add to an error message what was done before the error."""
         if self._finished_steps and isinstance(error, UserFacingError):
             steps = self.report(*self._finished_steps)
@@ -59,12 +61,24 @@ class ChangeSet:
         return f"{text}\nSaved as change {self._number}. {hint}."
 
     def record(self, item: str, text: str, *undo_steps: dict) -> None:
-        """Write a finished step to the undo log."""
+        """Write a finished step to the undo log.
+
+        Args:
+            item: What was changed, for example 'task 17'.
+            text: The same in words, for people.
+            undo_steps: How to take it back, see undo.py. Without any, it can't be
+                taken back.
+        """
         if self._number is None:
             self._number = self._undo_log.next_number()
         self._finished_steps.append(text)
         self._can_be_undone = self._can_be_undone or bool(undo_steps)
         self._undo_log.add_entry(self._number, self.project.id, item, text, undo_steps)
+
+    def record_note(self, kind: str, item: dict, note: str, undo_step: dict) -> None:
+        """Record a step in the form 'task #17 Double jump: subtasks reordered'."""
+        text = f"{item_label(kind, item)}: {note}"
+        self.record(f"{kind} {id_of_item(kind, item)}", text, undo_step)
 
     def create(self, kind: str, fields: dict) -> dict:
         """Create an item and return it."""
@@ -83,7 +97,11 @@ class ChangeSet:
         return item
 
     def update(self, kind: str, item: dict, wanted: dict) -> list[str]:
-        """Change fields of an item and return in words what is different now."""
+        """Change fields of an item and return in words what is different now.
+
+        'item' is the item as it is now, and 'wanted' has the new values by field.
+        Fields that already have the right value are left out.
+        """
         old, new = find_differences(self.project, kind, item, wanted)
         if not new:
             return []

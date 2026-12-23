@@ -10,7 +10,7 @@ from hacknplan_mcp.items import read_item
 from hacknplan_mcp.project import Project
 from hacknplan_mcp.rendering import describe_task, section
 from hacknplan_mcp.schema import array, integer, record, string
-from hacknplan_mcp.text import join_parts, normalize
+from hacknplan_mcp.text import join_parts, normalize, summarize_changes
 from hacknplan_mcp.tools.attachments import describe_attachments
 from hacknplan_mcp.tools.comments import describe_comments
 from hacknplan_mcp.tools.inputs import DESIGN_ELEMENT, DETAIL_INPUTS, translate_details
@@ -50,12 +50,11 @@ def get_design_model(project: Project, element: str = "") -> str:
 
     lines = []
     for entry in project.design_elements():
-        progress = f"{entry.closed_tasks}/{entry.total_tasks} tasks done"
+        progress = ""
+        if entry.total_tasks:
+            progress = f"{entry.closed_tasks}/{entry.total_tasks} tasks done"
         description = join_parts(
-            f"{entry.name} (id {entry.id})",
-            entry.type,
-            entry.total_tasks and progress,
-            entry.period,
+            f"{entry.name} (id {entry.id})", entry.type, progress, entry.period
         )
         lines.append(f"{'  ' * (len(entry.path) - 1)}- {description}")
     return "\n".join(lines) or "The design model is empty."
@@ -98,8 +97,9 @@ def save_design_elements(project: Project, elements: list[dict]) -> str:
 
 def _describe_element(project: Project, element_id: int) -> str:
     """Describe one design element with all of its parts."""
+    kind = "design element"
     element = project.design_element(element_id)
-    item = read_item(project, "design element", element_id)
+    item = read_item(project, kind, element_id)
     children = [
         f"{child.name} (id {child.id})"
         for child in project.design_elements()
@@ -115,12 +115,8 @@ def _describe_element(project: Project, element_id: int) -> str:
     if project.settings.can_read("tasks"):
         tasks = project.tasks(MAX_SHOWN_TASKS, designElementId=element_id)
         lines += section("Tasks", [describe_task(project, task) for task in tasks])
-    lines += section(
-        "Comments", describe_comments(project, "design element", element_id)
-    )
-    lines += section(
-        "Attachments", describe_attachments(project, "design element", element_id)
-    )
+    lines += section("Comments", describe_comments(project, kind, element_id))
+    lines += section("Attachments", describe_attachments(project, kind, element_id))
     return "\n".join(lines)
 
 
@@ -159,8 +155,7 @@ def _change_element(change: ChangeSet, plan: ElementPlan) -> str:
     _check_is_not_inside_itself(project, plan.element_id, plan.fields.get("parentId"))
     item = read_item(project, "design element", plan.element_id)
     notes = change.update("design element", item, plan.fields)
-    result = ", ".join(notes) or "nothing to change"
-    return f"{item['name']} (id {plan.element_id}): {result}"
+    return summarize_changes(f"{item['name']} (id {plan.element_id})", notes)
 
 
 def _check_is_not_inside_itself(

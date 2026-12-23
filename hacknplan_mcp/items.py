@@ -1,4 +1,9 @@
-"""Reads and changes tasks, boards, milestones, design elements and tags."""
+"""Reads and changes tasks, boards, milestones, design elements and tags.
+
+All of them are called items here, and most functions work with every kind. The 'kind'
+is one of the keys of ITEM_KINDS, for example "board". An item itself is a dictionary,
+just as Hack'n'Plan has sent it.
+"""
 
 from __future__ import annotations
 
@@ -6,10 +11,13 @@ from collections import namedtuple
 
 from hacknplan_mcp.errors import NotFoundError, ServerError
 from hacknplan_mcp.project import Project
-from hacknplan_mcp.text import format_amount, format_date, nested
+from hacknplan_mcp.text import format_date, nested
+from hacknplan_mcp.type_hints import Any
 
-# 'closing_body' and 'deletion_body' tell Hack'n'Plan to leave everything alone that is
-# inside of the item. This server only closes and deletes items that are empty anyway.
+# What Hack'n'Plan calls a kind of item, and where it's found. 'area' is an area of
+# [permissions] in config.ini. 'closing_body' and 'deletion_body' tell Hack'n'Plan to
+# leave everything alone that is inside of the item. This server only closes and deletes
+# items that are empty anyway.
 ItemKind = namedtuple(
     "ItemKind",
     "area path id_field name_field closing_body deletion_body",
@@ -85,10 +93,14 @@ def id_of_item(kind: str, item: dict) -> int:
     return item[ITEM_KINDS[kind].id_field]
 
 
-def item_path(project: Project, kind: str, item_id: int | None = None) -> str:
-    """Return the address of an item, or of the list that new items are added to."""
-    path = f"{project.path}/{ITEM_KINDS[kind].path}"
-    return path if item_id is None else f"{path}/{item_id}"
+def item_path(project: Project, kind: str, *parts: int | str) -> str:
+    """Return the address of an item, of something inside of it, or of the whole list.
+
+    item_path(project, "task")                    /projects/1/workitems
+    item_path(project, "task", 17)                /projects/1/workitems/17
+    item_path(project, "task", 17, "comments")    /projects/1/workitems/17/comments
+    """
+    return "/".join([project.path, ITEM_KINDS[kind].path, *map(str, parts)])
 
 
 def read_item(project: Project, kind: str, item_id: int) -> dict:
@@ -147,7 +159,10 @@ def current_fields(project: Project, kind: str, item: dict) -> dict:
 def find_differences(
     project: Project, kind: str, item: dict, wanted: dict
 ) -> tuple[dict, dict]:
-    """Return the old and the new values of all fields that really change."""
+    """Return the old and the new values of all fields that really change.
+
+    'wanted' has the new values by field, for example {"stageId": 3}.
+    """
     current = current_fields(project, kind, item)
     new = {
         field: value
@@ -200,7 +215,7 @@ def _is_saved(project: Project, kind: str, item_id: int, new: dict) -> bool:
 
 def set_closed(project: Project, kind: str, item: dict, should_be_closed: bool) -> None:
     """Close or reopen a board or milestone. This has an address of its own."""
-    path = f"{item_path(project, kind, id_of_item(kind, item))}/closure"
+    path = item_path(project, kind, id_of_item(kind, item), "closure")
     if should_be_closed:
         project.api.post(path, ITEM_KINDS[kind].closing_body)
     else:
@@ -218,7 +233,7 @@ def _complete_item(current: dict, new: dict) -> dict:
     return {**complete, **new}
 
 
-def is_same_value(field: str, first, second) -> bool:
+def is_same_value(field: str, first: Any, second: Any) -> bool:
     """Compare two values of a field. No text and an empty text are the same."""
     if field.endswith("Date"):
         return format_date(first) == format_date(second)
@@ -239,10 +254,10 @@ def describe_field(project: Project, kind: str, field: str, value: object) -> st
     return f"{label}: {_describe_value(project, kind, field, value)}"
 
 
-def _describe_value(project: Project, kind: str, field: str, value) -> str:
+def _describe_value(project: Project, kind: str, field: str, value: Any) -> str:
     """Write a value the way people know it: names instead of ids."""
     if field == "estimatedCost":
-        return f"{format_amount(value)} {project.unit}"
+        return project.effort(value)
     if not value:
         return "backlog" if field == "boardId" else "none"
     if field.endswith("Date"):

@@ -6,9 +6,10 @@ from collections import namedtuple
 
 from hacknplan_mcp.changes import ChangeSet
 from hacknplan_mcp.errors import InvalidInputError
-from hacknplan_mcp.items import item_label, item_path, read_item
+from hacknplan_mcp.items import item_path, read_item
 from hacknplan_mcp.project import Project
 from hacknplan_mcp.schema import array, boolean, integer, record, string
+from hacknplan_mcp.text import summarize_changes
 from hacknplan_mcp.tools.comments import MAX_COMMENT_LENGTH, add_comment
 from hacknplan_mcp.tools.registry import Tool
 from hacknplan_mcp.tools.subtasks import SUBTASK_INPUTS, SubtaskChanges
@@ -42,15 +43,14 @@ TASK_UPDATE_INPUT = record(
 # Tags, members and dependencies all work the same way: an id is added to a list of the
 # task or removed from it
 LinkInput = namedtuple("LinkInput", "label list_name is_added")
+DEPENDENCY = "dependency on task"
 LINK_INPUTS = {
     "add_tags": LinkInput("tag", "tags", is_added=True),
     "remove_tags": LinkInput("tag", "tags", is_added=False),
     "assign": LinkInput("member", "users", is_added=True),
     "unassign": LinkInput("member", "users", is_added=False),
-    "depends_on": LinkInput("dependency on task", "dependencies", is_added=True),
-    "no_longer_depends_on": LinkInput(
-        "dependency on task", "dependencies", is_added=False
-    ),
+    "depends_on": LinkInput(DEPENDENCY, "dependencies", is_added=True),
+    "no_longer_depends_on": LinkInput(DEPENDENCY, "dependencies", is_added=False),
 }
 # One id that has to be added or removed, and the note about it for the answer
 Link = namedtuple("Link", "list_name linked_id is_added note")
@@ -113,7 +113,7 @@ class TaskUpdate:
             add_comment(change, "task", self._task, self._request["comment"])
             notes.append("comment added")
         title = f"#{self._task['workItemId']} {self._task['title']}"
-        return f"{title}: {', '.join(notes) or 'nothing to change'}"
+        return summarize_changes(title, notes)
 
     def _plan_conversion(self) -> None:
         """Convert a task to a story or back. Stories can't be part of another story."""
@@ -189,5 +189,4 @@ class TaskUpdate:
         else:
             self._project.api.delete(entry_path)
             undo_step = {"call": "POST", "path": list_path, "body": link.linked_id}
-        text = f"{item_label('task', self._task)}: {link.note}"
-        change.record(f"task {self._task['workItemId']}", text, undo_step)
+        change.record_note("task", self._task, link.note, undo_step)
