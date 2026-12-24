@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from hacknplan_mcp.design_tree import DesignElement
+from hacknplan_mcp.design_tree import DesignElement, collect_entries
 from hacknplan_mcp.errors import InvalidInputError
 from hacknplan_mcp.items import item_path, read_item
 from hacknplan_mcp.project import Project
@@ -41,21 +41,25 @@ def _read_descriptions(
 ) -> dict[int, str | None]:
     """Return the description of each element by its id.
 
-    The API reference says that the list of all elements contains them. If there is none
-    at all in it, that could be wrong, so the elements are read one by one.
+    The API reference says that the list of all elements contains them. If it has none
+    for elements inside of others, that could be wrong. Then these are read one by one.
     """
-    answer = project.api.get_list(item_path(project, "design element"))
+    entries = collect_entries(project.api.get(item_path(project, "design element")))
     descriptions = {
-        entry["designElementId"]: entry.get("description") for entry in answer
+        element_id: entry.get("description")
+        for element_id, (entry, _) in entries.items()
     }
-    if any(descriptions.values()):
+    if any(descriptions[key] for key, (_, parent_id) in entries.items() if parent_id):
         return descriptions
-    if len(elements) > MAX_READ_ELEMENTS:
+
+    missing = [element.id for element in elements if not descriptions.get(element.id)]
+    if len(missing) > MAX_READ_ELEMENTS:
         raise InvalidInputError(
-            f"There are {len(elements)} design elements, but only {MAX_READ_ELEMENTS} "
-            "can be read at once. Name an 'element' to get a part of the model."
+            f"The descriptions of {len(missing)} design elements have to be read one "
+            f"by one, but only {MAX_READ_ELEMENTS} are possible at once. Name an "
+            "'element' to get a part of the model."
         )
-    return {
-        element.id: read_item(project, "design element", element.id).get("description")
-        for element in elements
-    }
+    for element_id in missing:
+        item = read_item(project, "design element", element_id)
+        descriptions[element_id] = item.get("description")
+    return descriptions

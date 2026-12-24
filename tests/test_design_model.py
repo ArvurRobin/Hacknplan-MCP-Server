@@ -63,7 +63,8 @@ class DesignModelTest(ToolTest):
         def request(method, path, body=None):
             answer = original_request(method, path, body)
             if path.endswith("/designelements"):
-                answer = [{**entry, "description": None} for entry in answer]
+                for entry in answer[0]["children"]:
+                    entry["description"] = None
             return answer
 
         with mock.patch.object(self.api, "request", request):

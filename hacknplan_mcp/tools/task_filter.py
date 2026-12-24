@@ -156,8 +156,14 @@ def estimate(task: dict) -> float:
 
 
 def closing_date(task: dict) -> str:
-    """Return when a task was closed. An open task has an empty text."""
-    return (task.get("closingDate") or "").rstrip("Z") if is_closed_task(task) else ""
+    """Return when a task was closed. An open task has an empty text.
+
+    There is a field for it, but Hack'n'Plan leaves it empty when a task gets done. In
+    that case, the last change is the best that is known.
+    """
+    if not is_closed_task(task):
+        return ""
+    return (task.get("closingDate") or "").rstrip("Z") or last_change(task)
 
 
 def last_change(task: dict) -> str:

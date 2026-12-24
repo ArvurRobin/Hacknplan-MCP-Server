@@ -428,7 +428,7 @@ class FakeHackNPlan(HackNPlanApi):
     def _answer_elements(self, method, element_id, body) -> tuple:
         """Without a description, changes are saved, but the answer is error 500."""
         if element_id is None and method == "GET":
-            return 200, [self._show_element(key) for key in self.elements]
+            return 200, self._show_elements_in(None)
         if element_id is None:
             return 200, self._show_element(self.add_element(**body))
         element_id = int(element_id)
@@ -447,6 +447,14 @@ class FakeHackNPlan(HackNPlanApi):
             if not had_description:
                 return 500, None
         return 200, self._show_element(element_id) if method == "GET" else None
+
+    def _show_elements_in(self, parent_id: int | None) -> list[dict]:
+        """Return the elements inside of another one, together with their contents."""
+        return [
+            {**self._show_element(key), "children": self._show_elements_in(key)}
+            for key, element in self.elements.items()
+            if element["parentId"] == parent_id
+        ]
 
     def _show_task(self, task_id: int) -> dict:
         task = self._with_links(self.tasks[task_id])

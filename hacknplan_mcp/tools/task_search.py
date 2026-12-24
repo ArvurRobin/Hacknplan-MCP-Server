@@ -67,7 +67,8 @@ def find_tasks(
 
     The days of 'since' and 'before' are included. sort=updated and sort=closed start
     with the latest, sort=estimate with the highest. sort=position shows the cards of a
-    board from top to bottom, stage by stage.
+    board from top to bottom, stage by stage. Hack'n'Plan often doesn't know when a task
+    was closed. Then the closing date is that of its last change.
     """
     if sort == "closed":
         filters.setdefault("status", "closed")

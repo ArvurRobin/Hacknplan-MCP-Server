@@ -1,5 +1,14 @@
 # Changelog
 
+## 1.7.1 (2026-12-24)
+
+Version 1.7.0 was tested with the real Hack'n'Plan. That showed some mistakes. `config.ini` doesn't need any changes.
+
+### Fixed
+
+- **Searching by closing date** found nothing, because Hack'n'Plan doesn't store when a task was closed. Now the last change of a closed task counts instead.
+- **The whole design model as one text** only had the descriptions of the elements at the top.
+
 ## 1.7.0 (2026-12-24)
 
 This version closes most of the gaps between the server and Hack'n'Plan itself.
