@@ -1,3 +1,3 @@
 """Connects AI assistants with Hack'n'Plan through the Model Context Protocol (MCP)."""
 
-__version__ = "1.7.4"
+__version__ = "1.8.0"

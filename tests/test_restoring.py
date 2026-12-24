@@ -13,7 +13,7 @@ class DeletingTest(ToolTest):
 
     def setUp(self):
         super().setUp()
-        self.context.settings.delete_mode = "yes"
+        self.allow("delete")
 
     def delete(self, kind: str, item_id: int, **options) -> str:
         """Delete an item."""

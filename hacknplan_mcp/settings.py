@@ -7,6 +7,13 @@ import os
 import re
 
 from hacknplan_mcp.errors import InvalidInputError, SettingsError
+from hacknplan_mcp.permissions import (
+    AREAS,
+    OLD_DELETE_MODES,
+    OLD_LEVELS,
+    careful_level,
+    translate_old_levels,
+)
 
 BASE_FOLDER = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 CONFIG_FILE = os.environ.get(
@@ -19,28 +26,21 @@ DEFAULT_QUIET_MINUTES = 5  # as long as names are remembered, see cache.py
 MIN_SECRET_KEY_LENGTH = 24
 ZONEINFO_FOLDER = "/usr/share/zoneinfo"
 
-# The areas in [permissions] and the values that each of them accepts
-PERMISSION_LEVELS = {
-    "tasks": ("off", "read", "write"),
-    "boards": ("off", "read", "write"),
-    "milestones": ("off", "read", "write"),
-    "design_model": ("off", "read", "write"),
-    "members": ("read", "write"),
-    "attachments": ("off", "read", "write"),
-    "project_settings": ("read", "write"),
-    "roles": ("read", "write"),
-    "new_projects": ("off", "write"),
-}
-DELETE_MODES = ("no", "undo", "yes")
-
 KNOWN_SETTINGS = {
     "hacknplan": ("api_key", "api_url", "projects", "default_project"),
     "access": ("secret_key",),
-    "permissions": (*PERMISSION_LEVELS, "delete"),
-    "undo": ("keep",),
+    "undo": ("keep", "remove_new_items"),
     "attachments": ("largest_image_kb",),
     "server": ("domain", "port", "allowed_ips", "sleep_after_minutes", "timezone"),
 }
+# The permissions have a section for each group, for example [permissions.tasks]
+for _area in AREAS:
+    _group, _, _name = _area.partition(".")
+    _section = f"permissions.{_group}"
+    KNOWN_SETTINGS[_section] = (*KNOWN_SETTINGS.get(_section, ()), _name)
+
+# Before 1.8.0, there was only one section for all permissions. It still works
+OLD_PERMISSIONS = "permissions"
 # Sections that had another name before 1.5.0. The old name still works
 OLD_SECTION_NAMES = {"access": "claude"}
 
@@ -61,14 +61,10 @@ class Settings:
         )
         self.timezone = self._checked_timezone()
 
-        # If a line is missing, the careful choice applies: only reading, no deleting
-        self.permissions = {
-            area: self._choice(
-                "permissions", area, "read" if "read" in levels else "off", levels
-            )
-            for area, levels in PERMISSION_LEVELS.items()
-        }
-        self.delete_mode = self._choice("permissions", "delete", "no", DELETE_MODES)
+        self.has_old_permissions = self._parser.has_section(OLD_PERMISSIONS)
+        self.permissions = self._read_permissions()
+        # May undo_change delete what this server has created itself?
+        self.removes_new_items = self._may_remove_new_items()
         self.remembered_changes = self._number("undo", "keep", 200, 1, 10000)
         self.largest_image_kb = self._number(
             "attachments", "largest_image_kb", 700, 20, 5000
@@ -86,19 +82,26 @@ class Settings:
 
     def can_write(self, area: str) -> bool:
         """Return whether the AI may change something in this area."""
-        return self.permissions[area] == "write"
+        return self.permissions[area] in ("write", "delete")
+
+    def can_delete(self, area: str) -> bool:
+        """Return whether the AI may delete something in this area."""
+        return self.permissions[area] == "delete"
 
     def require_read(self, area: str) -> None:
         """Stop if the AI may not see this area."""
         if not self.can_read(area):
-            name = area.replace("_", " ")
-            raise InvalidInputError(f"config.ini doesn't let the AI see: {name}.")
+            raise _refusal("see", area)
 
     def require_write(self, area: str) -> None:
         """Stop if the AI may not change anything in this area."""
         if not self.can_write(area):
-            name = area.replace("_", " ")
-            raise InvalidInputError(f"config.ini doesn't let the AI change: {name}.")
+            raise _refusal("change", area)
+
+    def require_delete(self, area: str) -> None:
+        """Stop if the AI may not delete anything in this area."""
+        if not self.can_delete(area):
+            raise _refusal("delete", area)
 
     def missing_settings(self) -> list[str]:
         """List what config.ini doesn't mention yet, for example after an update."""
@@ -106,9 +109,48 @@ class Settings:
             f"[{section}] {name}"
             for section, names in KNOWN_SETTINGS.items()
             for name in names
+            if not self._is_covered_by_old_permissions(section, name)
             if not self._parser.has_option(section, name)
             and not self._parser.has_option(OLD_SECTION_NAMES.get(section, ""), name)
         ]
+
+    # Permissions
+
+    def _read_permissions(self) -> dict[str, str]:
+        """Return the level of every area.
+
+        If a line is missing, the old section [permissions] decides. Without that one,
+        the careful choice applies: only reading.
+        """
+        defaults = {area: careful_level(levels) for area, (levels, _) in AREAS.items()}
+        if self.has_old_permissions:
+            old = {
+                name: self._choice(OLD_PERMISSIONS, name, careful_level(levels), levels)
+                for name, levels in OLD_LEVELS.items()
+            }
+            defaults = translate_old_levels(old, self._old_delete_mode())
+        permissions: dict[str, str] = {}
+        for area, (levels, parent) in AREAS.items():
+            group, _, name = area.partition(".")
+            level = self._choice(f"permissions.{group}", name, defaults[area], levels)
+            is_hidden = parent is not None and permissions[parent] == "off"
+            permissions[area] = "off" if is_hidden else level
+        return permissions
+
+    def _is_covered_by_old_permissions(self, section: str, name: str) -> bool:
+        """Return whether the old section decides if this setting is missing."""
+        is_permission = section.startswith("permissions.") or name == "remove_new_items"
+        return self.has_old_permissions and is_permission
+
+    def _old_delete_mode(self) -> str:
+        """Return the setting 'delete' of the old section [permissions]."""
+        return self._choice(OLD_PERMISSIONS, "delete", "no", OLD_DELETE_MODES)
+
+    def _may_remove_new_items(self) -> bool:
+        """Return whether an undo may delete new items."""
+        old_choice = "no" if self._old_delete_mode() == "no" else "yes"
+        choice = self._choice("undo", "remove_new_items", old_choice, ("no", "yes"))
+        return choice == "yes"
 
     # Converting single values
 
@@ -143,7 +185,8 @@ class Settings:
         text = self._text(section, name, default).lower()
         if text not in choices:
             raise SettingsError(
-                f"config.ini: {name} must be one of {', '.join(choices)}, not '{text}'."
+                f"config.ini: {name} in [{section}] must be one of "
+                f"{', '.join(choices)}, not '{text}'."
             )
         return text
 
@@ -151,7 +194,7 @@ class Settings:
 
     def _reject_unknown_settings(self) -> None:
         """Report typos. Ignoring them could leave a protection switched off."""
-        known_settings = dict(KNOWN_SETTINGS)
+        known_settings = {**KNOWN_SETTINGS, OLD_PERMISSIONS: (*OLD_LEVELS, "delete")}
         for section, old_name in OLD_SECTION_NAMES.items():
             known_settings[old_name] = KNOWN_SETTINGS[section]
         for section in self._parser.sections():
@@ -201,6 +244,15 @@ class Settings:
                 "your picture > Settings > API."
             )
         return api_key
+
+
+def _refusal(action: str, area: str) -> InvalidInputError:
+    """Return the error for something that isn't allowed, and say where to change it."""
+    group, _, name = area.partition(".")
+    return InvalidInputError(
+        f"config.ini doesn't let the AI {action} this: '{name}' in "
+        f"[permissions.{group}]."
+    )
 
 
 def _read_config_file(path: str) -> configparser.ConfigParser:

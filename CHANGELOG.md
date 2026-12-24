@@ -1,5 +1,25 @@
 # Changelog
 
+## 1.8.0 (2026-12-24)
+
+You can now decide much more precisely what your AI may do.
+
+**Updating:** nothing has to change. Your old section `[permissions]` still works, and your AI gets no new rights. To use the new groups, see "Updating" in the README: `server.py permissions` prints them with your current choices.
+
+### Added
+
+- **Permissions in five groups:** tasks, planning, design model, project and members, with 22 lines instead of 10. For example, comments, logged time, subtasks, assigned members and tags have their own line now, and so do stages, categories and roles.
+- **Four levels:** `off`, `read`, `write` and `delete`. So you choose for each thing whether it may be deleted, not for everything at once.
+- **`remove_new_items` under `[undo]`** replaces `delete = undo`.
+- **`server.py permissions`** prints the permissions as text for `config.ini`, and `server.py check` shows them in groups.
+- **Clear refusals:** the AI is told which line in which group doesn't allow something.
+
+### Changed
+
+- **`off` hides more than before.** The names of hidden boards, milestones, design elements and tags no longer appear in tasks, in error messages or in the list of changes. If tasks are off, their number and progress are hidden as well.
+- **Copies follow the permissions.** A duplicated task has no subtasks or members if the AI may not add them.
+- **Taking something back** needs the permission for exactly that part, for example for comments.
+
 ## 1.7.4 (2026-12-24)
 
 Please skip 1.7.3 and install this version. `config.ini` doesn't need any changes.

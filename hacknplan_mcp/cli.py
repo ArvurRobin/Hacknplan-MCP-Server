@@ -11,6 +11,7 @@ from hacknplan_mcp.settings import CONFIG_FILE, Settings
 USAGE = """\
 python3 server.py                   run the server (systemd does this for you)
 python3 server.py check             test config.ini and the connection
+python3 server.py permissions       print the permissions as text for config.ini
 python3 server.py webserver nginx   print the settings for nginx, apache or caddy"""
 
 # Python looks for unused objects that refer to each other after this many new objects.
@@ -30,6 +31,8 @@ def main(arguments: list[str]) -> int:
             _run_server()
         elif arguments == ["check"]:
             _check()
+        elif arguments == ["permissions"]:
+            _print_permissions()
         elif len(arguments) == 2 and arguments[0] == "webserver":
             _print_webserver_config(arguments[1])
         else:
@@ -69,6 +72,17 @@ def _print_webserver_config(webserver: str) -> None:
         print(CERTIFICATE_HINT, file=sys.stderr)
 
 
+def _print_permissions() -> None:
+    """Print the current permissions the way config.ini has them since 1.8.0."""
+    from hacknplan_mcp.permission_text import permission_text
+
+    settings = Settings(CONFIG_FILE)
+    print(permission_text(settings.permissions))
+    choice = "yes" if settings.removes_new_items else "no"
+    # Not part of these sections, so it goes to the screen and not into a file
+    print(f"\nIn [undo], use: remove_new_items = {choice}", file=sys.stderr)
+
+
 def _check() -> None:
     """Test config.ini and the connection to Hack'n'Plan. This changes nothing."""
     from hacknplan_mcp.context import Context
@@ -90,9 +104,13 @@ def _check() -> None:
             "Check 'projects' in config.ini."
         )
 
-    permissions = {**settings.permissions, "delete": settings.delete_mode}
-    levels = [f"{area}: {level}" for area, level in permissions.items()]
-    print(f"The AI may      {', '.join(levels)}")
+    print("The AI may")
+    groups: dict[str, list[str]] = {}
+    for area, level in settings.permissions.items():
+        group, _, name = area.partition(".")
+        groups.setdefault(group, []).append(f"{name}: {level}")
+    for group, levels in groups.items():
+        print(f"  {group:<14}{', '.join(levels)}")
     _print_hints(settings)
     print("Everything is fine.")
 
@@ -102,12 +120,21 @@ def _print_hints(settings: Settings) -> None:
     import importlib.util
     import shutil
 
+    if settings.has_old_permissions:
+        print(
+            "Permissions     Your config.ini still has the section [permissions] from"
+        )
+        print(
+            "                before 1.8.0. It works, but the new groups let you choose"
+        )
+        print("                more precisely. See 'Updating' in README.md.")
     missing = settings.missing_settings()
     if missing:
         print(f"New settings    {', '.join(missing)}")
         print("                They aren't in your config.ini yet, so careful defaults")
         print("                apply. README.md explains them under 'Updating'.")
-    if not settings.can_read("attachments"):
+    areas = ("tasks.attachments", "design_model.attachments")
+    if not any(map(settings.can_read, areas)):
         return
     if importlib.util.find_spec("PIL") is None:
         print("Optional        sudo apt install python3-pil     to open large images")

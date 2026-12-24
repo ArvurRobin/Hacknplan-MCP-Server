@@ -53,7 +53,7 @@ class Column(SortableList):
 @Tool(
     title="Reorder cards",
     access="write",
-    areas=("tasks",),
+    areas=("tasks.tasks",),
     inputs={
         "tasks": array(integer(), "Task numbers in their new order"),
         "place": string("Default: top", choices=("top", "bottom")),

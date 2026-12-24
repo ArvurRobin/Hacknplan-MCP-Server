@@ -55,6 +55,15 @@ LINK_INPUTS = {
 }
 
 
+# Inputs that have an area of their own. All others belong to 'tasks.tasks'
+AREA_OF_INPUT = {
+    **dict.fromkeys(SUBTASK_INPUTS, "tasks.subtasks"),
+    "assign": "tasks.assigned_members",
+    "unassign": "tasks.assigned_members",
+    "comment": "tasks.comments",
+}
+
+
 class Link(namedtuple("Link", "list_name linked_id is_added note")):
     """One id that has to be added or removed, and the note about it."""
 
@@ -67,7 +76,7 @@ class Link(namedtuple("Link", "list_name linked_id is_added note")):
 @Tool(
     title="Change tasks",
     access="write",
-    areas=("tasks",),
+    areas=("tasks.tasks", "tasks.subtasks", "tasks.assigned_members", "tasks.comments"),
     inputs={"tasks": array(TASK_UPDATE_INPUT, max_items=MAX_UPDATED_TASKS)},
     required=("tasks",),
 )
@@ -84,10 +93,20 @@ def update_tasks(project: Project, tasks: list[dict]) -> str:
             raise InvalidInputError(
                 f"Task #{task_id} is listed twice. Put its changes into one entry."
             )
+    for request in tasks:
+        _check_permissions(project, request)
     updates = [TaskUpdate(project, request) for request in tasks]
     with ChangeSet(project) as change:
         lines = [update.apply(change) for update in updates]
     return change.report(*lines)
+
+
+def _check_permissions(project: Project, request: dict) -> None:
+    """Make sure that the AI may change everything that it wants to change."""
+    for name in request.keys() - {"id"}:
+        project.settings.require_write(AREA_OF_INPUT.get(name, "tasks.tasks"))
+    if "delete_subtasks" in request:
+        project.settings.require_delete("tasks.subtasks")
 
 
 class TaskUpdate:

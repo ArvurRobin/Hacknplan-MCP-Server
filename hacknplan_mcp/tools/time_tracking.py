@@ -46,7 +46,7 @@ TIME_ENTRY_INPUT = record(
 @Tool(
     title="Log time",
     access="write",
-    areas=("tasks",),
+    areas=("tasks.logged_time",),
     inputs={"entries": array(TIME_ENTRY_INPUT, max_items=25)},
     required=("entries",),
 )
@@ -82,7 +82,7 @@ def log_time(project: Project, entries: list[dict]) -> str:
 
 @Tool(
     title="Show logged time",
-    areas=("tasks",),
+    areas=("tasks.logged_time",),
     inputs={
         **PLACE_INPUTS,
         "member": string("Name or 'me'"),

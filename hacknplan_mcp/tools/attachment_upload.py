@@ -1,8 +1,9 @@
 """The tool that attaches new files to tasks and design elements.
 
-It's only offered with 'attachments = write' in config.ini. The content always comes
-from the AI. There is no way to name a file or an internet address that the server
-should read, because then somebody could trick the AI into passing on what isn't public.
+It's only offered if config.ini has 'attachments = write' in one of its groups. The
+content always comes from the AI. There is no way to name a file or an internet address
+that the server should read, because then somebody could trick the AI into passing on
+what isn't public.
 """
 
 from __future__ import annotations
@@ -12,7 +13,8 @@ import re
 
 from hacknplan_mcp.changes import ChangeSet
 from hacknplan_mcp.errors import InvalidInputError
-from hacknplan_mcp.items import ITEM_KINDS, id_of_item, item_label, item_path
+from hacknplan_mcp.items import id_of_item, item_label, item_path
+from hacknplan_mcp.permissions import area_of_part
 from hacknplan_mcp.project import Project
 from hacknplan_mcp.schema import string
 from hacknplan_mcp.text import format_size
@@ -48,7 +50,7 @@ FORBIDDEN_IN_NAMES = re.compile(r'[\x00-\x1f\x7f/\\:*?"<>|]')
 @Tool(
     title="Attach a file",
     access="write",
-    areas=("attachments",),
+    areas=("tasks.attachments", "design_model.attachments"),
     inputs={
         **TARGET_INPUTS,
         "name": string("File name with its ending, like 'notes.md'"),
@@ -69,8 +71,8 @@ def upload_attachment(
 
     Give its content either as 'text' or as 'base64'.
     """
-    kind, item = find_target(project, task, design_element)
-    project.settings.require_write(ITEM_KINDS[kind].area)
+    kind, item = find_target(project, task, design_element, "attachments")
+    project.settings.require_write(area_of_part(kind, "attachments"))
     name, file_type = _checked_name(name)
     data = _read_content(file_type, **content)
 

@@ -15,6 +15,7 @@ from hacknplan_mcp.items import (
     item_path,
     read_item,
 )
+from hacknplan_mcp.permissions import AREA_OF_KIND, area_of_part
 from hacknplan_mcp.project import Project
 from hacknplan_mcp.schema import boolean, integer, string
 from hacknplan_mcp.text import labeled, nested
@@ -54,6 +55,16 @@ DELETABLE_KINDS = (
 @Tool(
     title="Delete an item",
     access="delete",
+    areas=(
+        "tasks.tasks",
+        "planning.boards",
+        "planning.milestones",
+        "design_model.design_elements",
+        "tasks.tags",
+        "tasks.comments",
+        "design_model.comments",
+        "tasks.logged_time",
+    ),
     inputs={
         "kind": string(choices=DELETABLE_KINDS),
         "item_id": integer("Task number, or id of the other kinds"),
@@ -90,14 +101,16 @@ def delete_item(
     if kind == "time_entry":
         if in_task is None:
             raise InvalidInputError("In which task is the time entry? Set 'in_task'.")
-        project.settings.require_write("tasks")
+        project.settings.require_delete("tasks.logged_time")
         return delete_time_entry(project, in_task, item_id)
     kind = kind.replace("_", " ")
-    project.settings.require_write(ITEM_KINDS[kind].area)
+    project.settings.require_delete(AREA_OF_KIND[kind])
     item = read_item(project, kind, item_id)
     _check_is_empty(project, kind, item)
     files = _attached_files(project, kind, item)
     if files and not lose_attachments:
+        if not project.settings.can_read(area_of_part(kind, "attachments")):
+            files = [f"{len(files)} (config.ini hides their names)"]
         raise InvalidInputError(
             f"{item_label(kind, item)} has attached files that can't be restored: "
             f"{', '.join(files)}. Ask the user first, then repeat this with "
@@ -126,7 +139,8 @@ def _describe_what_is_inside(project: Project, kind: str, item: dict) -> str:
     """Say what an item contains, or return an empty text if it's empty."""
     item_id = id_of_item(kind, item)
     if kind == "milestone":
-        names = ", ".join(board["name"] for board in project.boards_of(item_id))
+        board_ids = [board["boardId"] for board in project.boards_of(item_id)]
+        names = ", ".join(project.name_of("board", key) for key in board_ids)
         return labeled(f"{item['name']} still has boards: ", names)
     if kind == "design element":
         parent_ids = {element.parent_id for element in project.design_elements()}

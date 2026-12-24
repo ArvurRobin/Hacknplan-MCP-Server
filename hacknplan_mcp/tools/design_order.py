@@ -44,7 +44,7 @@ class Neighbors(SortableList):
 @Tool(
     title="Reorder design elements",
     access="write",
-    areas=("design_model",),
+    areas=("design_model.design_elements",),
     inputs={"elements": array(DESIGN_ELEMENT, "In their new order")},
     required=("elements",),
 )

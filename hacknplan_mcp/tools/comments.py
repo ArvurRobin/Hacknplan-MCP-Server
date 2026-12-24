@@ -4,7 +4,8 @@ from __future__ import annotations
 
 from hacknplan_mcp.changes import ChangeSet
 from hacknplan_mcp.errors import InvalidInputError
-from hacknplan_mcp.items import ITEM_KINDS, id_of_item, item_label, item_path
+from hacknplan_mcp.items import id_of_item, item_label, item_path
+from hacknplan_mcp.permissions import area_of_part
 from hacknplan_mcp.project import Project
 from hacknplan_mcp.rendering import author_and_date, author_of, signed
 from hacknplan_mcp.schema import integer, string
@@ -20,7 +21,7 @@ SHOWN_COMMENTS = 30
 @Tool(
     title="Write or edit a comment",
     access="write",
-    areas=("tasks", "design_model"),
+    areas=("tasks.comments", "design_model.comments"),
     inputs={
         **TARGET_INPUTS,
         "text": string("Markdown", max_length=MAX_COMMENT_LENGTH),
@@ -39,8 +40,8 @@ def save_comment(
 
     Only comments of the user that owns the API key can be edited.
     """
-    kind, item = find_target(project, task, design_element)
-    project.settings.require_write(ITEM_KINDS[kind].area)
+    kind, item = find_target(project, task, design_element, "comments")
+    project.settings.require_write(area_of_part(kind, "comments"))
     label = item_label(kind, item)
     if comment is None:
         with ChangeSet(project) as change:
@@ -78,8 +79,8 @@ def delete_comment(
     project: Project, task: int | None, design_element: str | None, comment_id: int
 ) -> str:
     """Delete a comment. Taking that back writes its text again as a new comment."""
-    kind, item = find_target(project, task, design_element)
-    project.settings.require_write(ITEM_KINDS[kind].area)
+    kind, item = find_target(project, task, design_element, "comments")
+    project.settings.require_delete(area_of_part(kind, "comments"))
     comment = _find_comment(project, kind, item, comment_id)
     if comment.get("workLog"):
         raise InvalidInputError(
@@ -124,8 +125,12 @@ def read_comments(project: Project, kind: str, item_id: int) -> list[dict]:
 
 
 def describe_comments(project: Project, kind: str, item_id: int) -> list[str]:
-    """List the latest comments with their ids."""
+    """List the latest comments with their ids, unless config.ini hides them."""
+    if not project.settings.can_read(area_of_part(kind, "comments")):
+        return []
     comments = read_comments(project, kind, item_id)
+    if not project.settings.can_read("tasks.logged_time"):
+        comments = [comment for comment in comments if not comment.get("workLog")]
     lines = [
         f"- {author_and_date(comment)}: {comment['text']} (id {comment['commentId']})"
         for comment in comments[-SHOWN_COMMENTS:]

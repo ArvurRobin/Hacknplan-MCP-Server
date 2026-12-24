@@ -48,7 +48,7 @@ OWN_SORT_KEYS: dict[str, Callable[[dict], Any]] = {
 
 @Tool(
     title="Find tasks",
-    areas=("tasks",),
+    areas=("tasks.tasks",),
     inputs={
         **FILTER_INPUTS,
         "sort": string(choices=(*SORT_FIELDS, *OWN_SORT_KEYS, "position")),
@@ -103,7 +103,7 @@ def find_tasks(
 
 @Tool(
     title="Read tasks",
-    areas=("tasks",),
+    areas=("tasks.tasks",),
     inputs={
         "ids": array(integer(), "Task numbers", max_items=10),
         "find_blocked": boolean("Also find the tasks that wait for these. Slower"),
@@ -114,7 +114,7 @@ def get_tasks(project: Project, ids: list[int], find_blocked: bool = False) -> s
     """Show everything about up to 10 tasks.
 
     That is the description, subtasks, dependencies, comments, logged time and
-    attachments.
+    attachments, unless config.ini hides some of them.
     """
     waiting_tasks = _describe_waiting_tasks(project, ids) if find_blocked else {}
     descriptions = []
@@ -168,12 +168,14 @@ def _describe_details(project: Project, task: dict) -> list[str]:
         task.get("description") or "(empty)",
     ]
 
-    subtasks = [
-        f"[{'x' if subtask['isCompleted'] else ' '}] {subtask['title']} "
-        f"(id {subtask['subTaskId']})"
-        for subtask in project.api.get_list(f"{path}/subtasks")
-    ]
-    lines += section("Subtasks", subtasks)
+    can_read = project.settings.can_read
+    if can_read("tasks.subtasks"):
+        subtasks = [
+            f"[{'x' if subtask['isCompleted'] else ' '}] {subtask['title']} "
+            f"(id {subtask['subTaskId']})"
+            for subtask in project.api.get_list(f"{path}/subtasks")
+        ]
+        lines += section("Subtasks", subtasks)
 
     if task.get("isStory"):
         children = project.tasks(MAX_TASKS_OF_A_STORY, parentStoryId=task_id)
@@ -184,7 +186,7 @@ def _describe_details(project: Project, task: dict) -> list[str]:
             for entry in project.api.get_list(f"{path}/dependencies")
         ]
         lines += section("Depends on", dependencies)
-    if task.get("loggedCost"):
+    if task.get("loggedCost") and can_read("tasks.logged_time"):
         lines += section("Logged time", describe_time_entries(project, task_id))
     lines += section("Comments", describe_comments(project, "task", task_id))
     lines += section("Attachments", describe_attachments(project, "task", task_id))

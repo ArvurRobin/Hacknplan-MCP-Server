@@ -44,7 +44,7 @@ NewTask = namedtuple("NewTask", "fields stage_id new_story later_dependencies")
 @Tool(
     title="Create tasks",
     access="write",
-    areas=("tasks",),
+    areas=("tasks.tasks",),
     inputs={**SHARED_INPUTS, "tasks": array(NEW_TASK_INPUT, max_items=MAX_NEW_TASKS)},
     required=("tasks",),
     only_adds=True,
@@ -97,6 +97,10 @@ def _plan_task(
     project: Project, request: dict, earlier_plans: list[NewTask]
 ) -> NewTask:
     """Check one task and translate it into what Hack'n'Plan expects."""
+    if request.get("subtasks"):
+        project.settings.require_write("tasks.subtasks")
+    if request.get("assign"):
+        project.settings.require_write("tasks.assigned_members")
     is_story = request.get("is_story", False)
     fields = translate_fields(project, request)
     stage_id = fields.pop("stageId", None)

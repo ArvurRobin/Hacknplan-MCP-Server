@@ -15,7 +15,7 @@ from hacknplan_mcp.tools.registry import Tool
 @Tool(
     title="Create a project",
     access="write",
-    areas=("new_projects",),
+    areas=("project.new_projects",),
     needs_project=False,
     inputs={
         "name": string(),

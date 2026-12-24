@@ -36,7 +36,7 @@ ElementPlan = namedtuple("ElementPlan", "element_id fields new_parent")
 
 @Tool(
     title="Show design model",
-    areas=("design_model",),
+    areas=("design_model.design_elements",),
     inputs={
         "element": DESIGN_ELEMENT,
         "as_document": boolean("With all descriptions, as one text"),
@@ -60,9 +60,10 @@ def get_design_model(
         return _describe_element(project, element_id)
 
     lines = []
+    shows_tasks = project.shows("task")
     for entry in project.design_elements():
         progress = ""
-        if entry.total_tasks:
+        if entry.total_tasks and shows_tasks:
             progress = f"{entry.closed_tasks}/{entry.total_tasks} tasks done"
         description = join_parts(
             f"{entry.name} (id {entry.id})", entry.type, progress, entry.period
@@ -74,7 +75,7 @@ def get_design_model(
 @Tool(
     title="Create or change design elements",
     access="write",
-    areas=("design_model",),
+    areas=("design_model.design_elements",),
     inputs={"elements": array(ELEMENT_INPUT, max_items=MAX_ELEMENTS)},
     required=("elements",),
 )
@@ -123,7 +124,7 @@ def _describe_element(project: Project, element_id: int) -> str:
         "Description:",
         item.get("description") or "(empty)",
     ]
-    if project.settings.can_read("tasks"):
+    if project.shows("task"):
         tasks = project.tasks(MAX_SHOWN_TASKS, designElementId=element_id)
         lines += section("Tasks", [describe_task(project, task) for task in tasks])
     lines += section("Comments", describe_comments(project, kind, element_id))

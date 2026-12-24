@@ -70,7 +70,9 @@ chmod 640 $CONFIG          # only root and the server can read them
 # python3-pil is for large and unusual images, poppler-utils for PDF files. Both are
 # optional, so the server gets installed even if this doesn't work
 PACKAGES=()
-if ! grep -q '^attachments[ \t]*=[ \t]*off' $CONFIG; then
+# Not needed if every line about attachments says "off"
+if ! grep -q '^attachments[[:space:]]*=' $CONFIG ||
+    grep -Eq '^attachments[[:space:]]*=[[:space:]]*(read|write)' $CONFIG; then
     "$PYTHON" -c 'import PIL' 2>/dev/null || PACKAGES+=(python3-pil)
     command -v pdftotext >/dev/null || PACKAGES+=(poppler-utils)
 fi

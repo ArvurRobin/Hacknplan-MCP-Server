@@ -100,6 +100,8 @@ def _find_conditions(project: Project, filters: dict) -> list[Callable[[dict], b
     These filters are taken out of 'filters'. What is left goes to Hack'n'Plan.
     """
     conditions = [_status_condition(filters)]
+    if "assigned_to" in filters:
+        project.settings.require_read("tasks.assigned_members")
     if "tag" in filters:
         tag_id = project.id_of("tag", filters["tag"])
         conditions.append(lambda task: _has_tag(task, tag_id))

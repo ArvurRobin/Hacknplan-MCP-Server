@@ -9,6 +9,7 @@ from hacknplan_mcp.cache import ExpiringCache
 from hacknplan_mcp.design_tree import DesignElement, build_design_tree, find_branch
 from hacknplan_mcp.errors import InvalidInputError
 from hacknplan_mcp.matching import find_match
+from hacknplan_mcp.permissions import AREA_OF_KIND
 from hacknplan_mcp.text import format_amount, normalize
 
 # Only for type checkers. At runtime, the two modules can't import each other.
@@ -57,6 +58,10 @@ class Project:
 
     # Names and ids
 
+    def shows(self, kind: str) -> bool:
+        """Return whether the AI may see the boards, tags, design elements and so on."""
+        return self.settings.can_read(AREA_OF_KIND[kind])
+
     def entries(self, kind: str) -> list[dict]:
         """Return all stages, tags, boards and so on. Closed boards are included."""
         options = {"includeClosed": True} if kind in ("board", "milestone") else {}
@@ -64,14 +69,21 @@ class Project:
         return self._cache.get(kind, lambda: self.api.get_list(path, **options))
 
     def id_of(self, kind: str, wanted: object) -> int:
-        """Find the id of a stage, tag, board and so on by its name."""
+        """Find the id of a stage, tag, board and so on by its name.
+
+        If nothing fits, the error lists the names, so the AI must be allowed to see
+        them.
+        """
+        self.settings.require_read(AREA_OF_KIND[kind])
         id_field = NAME_LISTS[kind].id_field
         entries = self.entries(kind)
         candidates = [(entry[id_field], entry.get("name") or "") for entry in entries]
         return find_match(kind, candidates, wanted)
 
     def name_of(self, kind: str, entry_id: int) -> str:
-        """Find the name that belongs to an id."""
+        """Find the name that belongs to an id. A hidden one is only a number."""
+        if not self.shows(kind):
+            return str(entry_id)
         if kind == "design element":
             names = {element.id: element.name for element in self.design_elements()}
         else:
@@ -110,6 +122,7 @@ class Project:
         """Find the id of a member by name. 'me' is the owner of the API key."""
         if normalize(wanted) == "me":
             return self.current_user_id()
+        self.settings.require_read("members.members")
         users = [member["user"] for member in self.members()]
         candidates = [(user["id"], user.get("username") or "") for user in users]
         return find_match("member", candidates, wanted)
@@ -148,6 +161,7 @@ class Project:
         """Find an element by name, id or path, for example 'Weapons > Rifle'."""
         if not wanted.strip():
             return None
+        self.settings.require_read("design_model.design_elements")
         elements = self.design_elements()
         path = [normalize(part) for part in wanted.split(">")]
         if len(path) > 1:

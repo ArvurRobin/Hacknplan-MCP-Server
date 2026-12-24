@@ -26,7 +26,7 @@ MAX_COPIED_ELEMENTS = 50
 @Tool(
     title="Duplicate a task",
     access="write",
-    areas=("tasks",),
+    areas=("tasks.tasks",),
     inputs={
         "task": integer("Number of the task or story"),
         "title": string("Default: the old title with '(copy)'"),
@@ -41,8 +41,8 @@ def duplicate_task(
     """Copy a task, or a user story together with its tasks.
 
     The copy has the same description, estimate, board, tags, members, subtasks and
-    dependencies. It starts in the first stage, without comments, logged time and
-    attachments.
+    dependencies, as far as config.ini lets you add them. It starts in the first stage,
+    without comments, logged time and attachments.
     """
     original = read_item(project, "task", task)
     tasks = [original]
@@ -58,7 +58,7 @@ def duplicate_task(
 @Tool(
     title="Duplicate a board",
     access="write",
-    areas=("boards",),
+    areas=("planning.boards",),
     inputs={
         "board": string("Name or id"),
         "name": string("Name of the copy"),
@@ -85,7 +85,7 @@ def duplicate_board(
 
     tasks: list[dict] = []
     if include_tasks:
-        project.settings.require_write("tasks")
+        project.settings.require_write("tasks.tasks")
         board_id = original["boardId"]
         tasks = list(project.tasks(MAX_COPIED_TASKS + 1, boardId=board_id))
     copier = TaskCopier(project, tasks)
@@ -102,7 +102,7 @@ def duplicate_board(
 @Tool(
     title="Duplicate a design element",
     access="write",
-    areas=("design_model",),
+    areas=("design_model.design_elements",),
     inputs={
         "element": DESIGN_ELEMENT,
         "name": string("Name of the copy"),
@@ -160,7 +160,7 @@ def duplicate_design_element(
 
 def _tasks_of(project: Project, elements: list) -> list[dict]:
     """Return the tasks that are linked to these design elements."""
-    project.settings.require_write("tasks")
+    project.settings.require_write("tasks.tasks")
     tasks: list[dict] = []
     for element in elements:
         if element.total_tasks and len(tasks) <= MAX_COPIED_TASKS:
@@ -213,7 +213,15 @@ class TaskCopier:
 
 
 def _plan_copy(project: Project, task: dict) -> dict:
-    """Return the fields for a copy of a task."""
-    subtasks = subtasks_of(project, task["workItemId"]).read()
-    titles = [subtask["title"] for subtask in subtasks]
-    return {**fields_for_copy(project, task), "subTasks": titles}
+    """Return the fields for a copy of a task.
+
+    A copy must not be a way around config.ini. So it has no members or subtasks if the
+    AI couldn't add them itself.
+    """
+    fields = fields_for_copy(project, task)
+    if not project.settings.can_write("tasks.assigned_members"):
+        fields["assignedUserIds"] = []
+    if project.settings.can_write("tasks.subtasks"):
+        subtasks = subtasks_of(project, task["workItemId"]).read()
+        fields["subTasks"] = [subtask["title"] for subtask in subtasks]
+    return fields

@@ -9,6 +9,7 @@ import unittest
 import hacknplan_mcp.tools  # noqa: F401 (fills the list of tools)
 from hacknplan_mcp import undo_log
 from hacknplan_mcp.context import Context
+from hacknplan_mcp.permissions import AREAS
 from hacknplan_mcp.settings import Settings
 from hacknplan_mcp.tools.registry import TOOLS
 from tests.fake_hacknplan import FakeHackNPlan
@@ -18,13 +19,19 @@ CONFIG = """\
 api_key = test
 [access]
 secret_key = only-for-tests-xxxxxxxxxxxxxxxxxxxx
-[permissions]
-tasks = write
-boards = write
-milestones = write
-design_model = write
-delete = undo
+[undo]
+remove_new_items = yes
 """
+
+
+# The AI may change everything inside of a project, but not the project itself
+EVERYTHING_BUT_DELETING = {
+    area: "write"
+    for area in AREAS
+    if area.startswith(("tasks.", "planning.", "design_model."))
+    and not area.endswith(".attachments")
+}
+EVERYTHING_BUT_DELETING["tasks.subtasks"] = "delete"
 
 
 class ToolTest(unittest.TestCase):
@@ -39,8 +46,16 @@ class ToolTest(unittest.TestCase):
         config_file = os.path.join(folder.name, "config.ini")
         with open(config_file, "w", encoding="utf-8") as file:
             file.write(CONFIG)
-        self.context = Context(Settings(config_file))
+        settings = Settings(config_file)
+        settings.permissions.update(EVERYTHING_BUT_DELETING)
+        self.context = Context(settings)
         self.api = self.context.api = FakeHackNPlan()
+
+    def allow(self, level: str, *areas: str) -> None:
+        """Set the level of these areas, or of all areas that accept it."""
+        for area in areas or AREAS:
+            if level in AREAS[area].levels:
+                self.context.settings.permissions[area] = level
 
     def run_tool(self, name: str, /, **arguments) -> str:
         """Call a tool the way the AI does."""

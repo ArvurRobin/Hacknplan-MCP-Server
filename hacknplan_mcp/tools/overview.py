@@ -4,7 +4,8 @@ from __future__ import annotations
 
 from hacknplan_mcp.context import Context
 from hacknplan_mcp.errors import InvalidInputError
-from hacknplan_mcp.items import ITEM_KINDS, item_path, read_item
+from hacknplan_mcp.items import item_path, read_item
+from hacknplan_mcp.permissions import AREA_OF_KIND
 from hacknplan_mcp.project import NAME_LISTS, Project
 from hacknplan_mcp.rendering import is_closed_stage, section
 from hacknplan_mcp.schema import string
@@ -41,6 +42,7 @@ def get_project(context: Context, project: str = "") -> str:
 
 @Tool(
     title="Show progress",
+    areas=("tasks.tasks",),
     inputs={
         "board": string(),
         "milestone": string(),
@@ -87,7 +89,7 @@ def get_progress(
 
 def _introduce_design_element(project: Project, wanted: str) -> tuple[str, list[str]]:
     """Return the address of a design element and the first lines about it."""
-    project.settings.require_read("design_model")
+    project.settings.require_read("design_model.design_elements")
     element_id = find_design_element(project, wanted)
     title = " > ".join(project.design_element(element_id).path)
     return item_path(project, "design element", element_id), [title]
@@ -97,7 +99,7 @@ def _introduce_container(
     project: Project, kind: str, wanted: str
 ) -> tuple[str, list[str]]:
     """Return the address of a board or milestone and the first lines about it."""
-    project.settings.require_read(ITEM_KINDS[kind].area)
+    project.settings.require_read(AREA_OF_KIND[kind])
     item_id = project.id_of(kind, wanted)
     item = read_item(project, kind, item_id)
     title = join_parts(
@@ -108,7 +110,7 @@ def _introduce_container(
 
 
 def _describe_project(project: Project) -> list[str]:
-    """List the names of everything in a project."""
+    """List the names of everything in a project that config.ini doesn't hide."""
     unit = "hours" if project.counts_hours else "points"
     if project.hours_per_day:
         unit += f" (one day in Hack'n'Plan has {format_amount(project.hours_per_day)})"
@@ -125,17 +127,22 @@ def _describe_project(project: Project) -> list[str]:
         f"Stages: {', '.join(stages)}",
         f"Categories: {_names(project, 'category')}",
         f"Importance: {', '.join(importance_levels)}",
-        f"Tags: {_describe_tags(project)}",
         f"Design element types: {_names(project, 'design element type')}",
-        f"Members: {', '.join(_describe_members(project))}",
-        f"Roles: {_names(project, 'role')}",
     ]
-    details = project.api.get(project.path)  # not in the cache, only names belong there
-    lines += section("Description", [details.get("description")])
-    lines += section("General info", [details.get("generalInfo")])
-    if project.settings.can_read("milestones"):
+    if project.shows("tag"):
+        lines.append(f"Tags: {_describe_tags(project)}")
+    if project.settings.can_read("members.members"):
+        lines.append(f"Members: {', '.join(_describe_members(project))}")
+    if project.shows("role"):
+        lines.append(f"Roles: {_names(project, 'role')}")
+    if project.settings.can_read("project.description"):
+        # Not in the cache, because only names belong there
+        details = project.api.get(project.path)
+        lines += section("Description", [details.get("description")])
+        lines += section("General info", [details.get("generalInfo")])
+    if project.shows("milestone"):
         lines += ["", "Milestones:", *_describe_containers(project, "milestone")]
-    if project.settings.can_read("boards"):
+    if project.shows("board"):
         lines += ["", "Boards:", *_describe_containers(project, "board")]
     return lines
 
@@ -155,14 +162,15 @@ def _describe_tags(project: Project) -> str:
 
 
 def _describe_members(project: Project) -> list[str]:
-    """List all members with their roles."""
+    """List all members with their roles, unless config.ini hides the roles."""
+    shows_roles = project.settings.can_read("members.member_roles")
     descriptions = []
     for member in project.members():
         status = "admin" if member.get("isAdmin") else nested(member, "role", "name")
         if member.get("isGuest"):
             status = "guest"
         name = member["user"]["username"]
-        descriptions.append(f"{name} ({status})" if status else name)
+        descriptions.append(f"{name} ({status})" if status and shows_roles else name)
     return descriptions
 
 
@@ -172,7 +180,8 @@ def _describe_containers(project: Project, kind: str) -> list[str]:
     lines = []
     for entry in project.entries(kind):
         milestone = ""
-        if kind == "board" and entry.get("milestoneId"):
+        has_milestone = kind == "board" and entry.get("milestoneId")
+        if has_milestone and project.shows("milestone"):
             milestone = project.name_of("milestone", entry["milestoneId"])
         description = join_parts(
             f"{entry['name']} (id {entry[id_field]})",
@@ -190,9 +199,15 @@ def _describe_metrics(project: Project, metrics: dict) -> str:
     total = _count_tasks(metrics)
     closed = metrics.get("closedWorkItems") or 0
     percentage = f" ({100 * closed // total}%)" if total else ""
-    return (
+    progress = (
         f"{closed} of {total} tasks done{percentage}"
         f" | estimated {project.effort(_estimated_cost(metrics))}"
+    )
+    # The remaining time would give away how much was logged
+    if not project.settings.can_read("tasks.logged_time"):
+        return progress
+    return (
+        f"{progress}"
         f", logged {project.effort(metrics.get('loggedCost'))}"
         f", remaining {project.effort(metrics.get('remainingCost'))}"
     )
