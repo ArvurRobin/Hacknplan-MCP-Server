@@ -1,5 +1,15 @@
 # Changelog
 
+## 1.7.2 (2026-12-24)
+
+Attaching files and changing the project settings were tested with the real Hack'n'Plan. `config.ini` doesn't need any changes.
+
+### Fixed
+
+- **Creating a stage** failed with error 500, because Hack'n'Plan needs an icon. A new stage now gets the icon of a stage with the same status.
+- **Taking back an upload** wasn't possible if the project already had a file with the same name. Hack'n'Plan adds a number to the new name then, and the answer now shows it.
+- **Renaming a design element type** failed with error 405.
+
 ## 1.7.1 (2026-12-24)
 
 Version 1.7.0 was tested with the real Hack'n'Plan. That showed some mistakes. `config.ini` doesn't need any changes.

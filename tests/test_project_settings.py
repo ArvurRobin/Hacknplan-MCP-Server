@@ -91,7 +91,7 @@ class ListTest(SettingsToolTest):
         self.save("stage", {"name": "Testing", "status": "Created"})
         stage = self.api.lists["stages"][-1]
         self.assertEqual(stage["status"], "created")
-        self.assertEqual(stage["color"], "#b3bac5")
+        self.assertEqual((stage["color"], stage["icon"]), ("#b3bac5", "calendar"))
         self.assertFalse(stage["isUnblocker"])
         self.save("stage", {"entry": "Testing", "name": "Review", "unblocks": True})
         self.assertEqual((stage["name"], stage["isUnblocker"]), ("Review", True))
@@ -99,6 +99,11 @@ class ListTest(SettingsToolTest):
         self.assertEqual((stage["name"], stage["isUnblocker"]), ("Testing", False))
         self.run_tool("undo_change", change=1)
         self.assertEqual(len(self.api.lists["stages"]), 2)
+
+    def test_closed_stage(self):
+        self.save("stage", {"name": "Dropped", "status": "closed"})
+        stage = self.api.lists["stages"][-1]
+        self.assertEqual((stage["icon"], stage["isUnblocker"]), ("check", True))
 
     def test_new_entries_in_use_stay(self):
         for kind, name, field in (
@@ -114,6 +119,12 @@ class ListTest(SettingsToolTest):
                 del self.api.tasks[task]
                 self.run_tool("undo_change")
                 self.assertNotIn(entry, self.api.lists[name])
+
+    def test_rename_type(self):
+        self.save("design_element_type", {"entry": "Object", "name": "Thing"})
+        self.assertEqual(self.api.lists["designelementtypes"][0]["name"], "Thing")
+        self.run_tool("undo_change")
+        self.assertEqual(self.api.lists["designelementtypes"][0]["name"], "Object")
 
     def test_new_type_in_use_stays(self):
         self.save("design_element_type", {"name": "Weapon"})

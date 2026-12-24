@@ -240,9 +240,10 @@ def _joins_story(kind: str, new: dict) -> bool:
 def _send_fields(project: Project, kind: str, item_id: int, new: dict) -> None:
     """Send the new values of an item to Hack'n'Plan."""
     path = item_path(project, kind, item_id)
-    if None in new.values():
-        # A field can only be emptied by sending the complete item. It's read once more,
-        # because somebody could have changed other fields in the meantime
+    if None in new.values() or kind == "design element type":
+        # A field can only be emptied by sending the complete item, and types can't be
+        # changed in another way at all. The item is read once more, because somebody
+        # could have changed other fields in the meantime
         item = read_item(project, kind, item_id)
         project.api.put(path, _complete_item(current_fields(project, kind, item), new))
     else:
