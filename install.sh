@@ -140,6 +140,8 @@ MemoryMax=250M
 CPUQuota=100%
 TasksMax=8
 Nice=10
+# After a large attachment, give the memory back to Linux right away
+Environment=MALLOC_TRIM_THRESHOLD_=131072
 
 NoNewPrivileges=yes
 CapabilityBoundingSet=$SANDBOX

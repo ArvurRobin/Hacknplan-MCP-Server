@@ -13,6 +13,11 @@ python3 server.py                   run the server (systemd does this for you)
 python3 server.py check             test config.ini and the connection
 python3 server.py webserver nginx   print the settings for nginx, apache or caddy"""
 
+# Python looks for unused objects that refer to each other after this many new objects.
+# This program hardly has any. With Python's own value (700 to 2000), it would look
+# several times while reading one page of tasks, and find nothing
+OBJECTS_BETWEEN_CLEANUPS = 20_000
+
 CERTIFICATE_HINT = """
 Important: run certbot next (README.md, step 4). Until then there is no encryption, and
 everybody on the way could read your secret key. Don't connect an AI before that."""
@@ -49,6 +54,7 @@ def _run_server() -> None:
 
     application = Application(CONFIG_FILE)
     gc.freeze()
+    gc.set_threshold(OBJECTS_BETWEEN_CLEANUPS)
     gc.enable()
     serve(application)
 

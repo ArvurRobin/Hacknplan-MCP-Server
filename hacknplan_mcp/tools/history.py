@@ -60,6 +60,7 @@ def undo_change(context: Context, change: int | None = None) -> str:
     """
     changes = context.undo_log.read_changes()
     chosen = _choose_change(changes, change)
+    _load_steps(context, chosen)
     project = _find_project(context, chosen)
     for entry in chosen.entries:
         _check_permission(project, entry)
@@ -103,12 +104,18 @@ def _choose_change(changes: list[RecordedChange], number: int | None) -> Recorde
     chosen = candidates[-1]
     if chosen.is_undone:
         raise InvalidInputError(f"Change {number} was already taken back.")
-    if not any(entry["steps"] for entry in chosen.entries):
-        raise InvalidInputError(
-            f"Change {chosen.number} can only be taken back in Hack'n'Plan itself: "
-            f"{chosen.entries[0]['text']}"
-        )
     return chosen
+
+
+def _load_steps(context: Context, change: RecordedChange) -> None:
+    """Read from the log how this change can be taken back."""
+    entries = context.undo_log.read_entries(change.number)
+    if not any(entry["steps"] for entry in entries):
+        raise InvalidInputError(
+            f"Change {change.number} can only be taken back in Hack'n'Plan itself: "
+            f"{change.entries[0]['text']}"
+        )
+    change.entries = entries
 
 
 def _find_project(context: Context, change: RecordedChange) -> Project:

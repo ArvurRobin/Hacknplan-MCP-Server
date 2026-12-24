@@ -5,6 +5,7 @@ from __future__ import annotations
 import os
 import tempfile
 import unittest
+from unittest import mock
 
 import hacknplan_mcp.tools  # noqa: F401 (fills the list of tools)
 from hacknplan_mcp import undo_log
@@ -277,6 +278,18 @@ class TagTest(ToolTest):
     def save(self, *tags: dict) -> str:
         """Create or change tags."""
         return self.run_tool("save_tags", tags=list(tags))
+
+    def test_the_list_is_read_once_for_all_tags(self):
+        self.save({"name": "Sound"}, {"name": "Music"})
+        self.run_tool("get_project")
+        with mock.patch.object(self.api, "request", wraps=self.api.request) as request:
+            self.save(
+                {"tag": "Art", "color": "#111111"},
+                {"tag": "Sound", "name": "Noise"},
+                {"tag": "Music", "color": "#222222"},
+            )
+        methods = [call.args[0] for call in request.call_args_list]
+        self.assertEqual(methods.count("GET"), 1)
 
     def test_create_and_undo(self):
         self.assertEqual(self.api.tags[self.tag]["color"], "#e5484d")

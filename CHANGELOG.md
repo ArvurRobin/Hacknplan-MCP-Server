@@ -1,5 +1,43 @@
 # Changelog
 
+## 1.6.0 (2026-12-24)
+
+This version needs less memory and CPU time. The tools, their answers and the security are the same as before, there are no new dependencies, and `config.ini` doesn't need any changes.
+
+**Updating:** run `install.sh` of the new version as usual. One of the improvements is a setting for systemd, which it writes.
+
+The everyday work was already small, so it only gets a little faster. The large savings are in the special cases that needed a lot. Measured on Ubuntu 24.04 with Python 3.12 and an imitation of Hack'n'Plan:
+
+| | 1.5.1 | 1.6.0 |
+| --- | --- | --- |
+| Memory after opening a text file of 20 MB | 42.8 MB | 23.7 MB |
+| Memory after `list_changes` with a very full undo log (12 MB) | 39.5 MB | 24.5 MB |
+| Extra memory to recognize a photo of 20 MB | 18 MB | 0.3 MB |
+| CPU time for searching 2000 tasks | 59 ms | 53 ms |
+| Requests for changing 7 tags at once, before the first change | 8 | 1 |
+| Awake while a stranger knocks every few seconds, with `sleep_after_minutes = 1` | all the time | 1 minute |
+| Memory while it waits | 12.7 MB | 12.7 MB |
+| CPU time to wake up | 22.6 ms | 21.9 ms |
+
+### Less memory
+
+- **Strangers can't keep the server awake.** Only requests with the secret key count as use. Before, somebody who tried addresses all over the internet could keep it in the memory all day. This matters most with `allowed_ips = all`.
+- **Memory is given back.** After a large attachment, the server kept the memory until it went to sleep. A setting in the systemd service changes that.
+- **The undo log stays out of the memory.** The old and new texts of a change are only kept for the one change that is taken back.
+- **Large attachments aren't copied** just to find out whether they are text.
+- **Refused requests** are read in small blocks and forgotten, instead of collecting up to 2 MB.
+
+### Less CPU time
+
+- **Python looks for unused objects less often.** It did so several times for each page of tasks and never found anything.
+- **Changing several tags** reads the list of tags once, not once more for every tag.
+- **Waking up** loads one module less.
+
+### For developers
+
+- The README has a new section, "Why it needs so little", with the rules behind this.
+- New tests in `test_low_usage.py`: sleeping, the undo log, and binary files.
+
 ## 1.5.1 (2026-12-24)
 
 This version makes the server more robust after a security review. `config.ini` doesn't need any changes.
