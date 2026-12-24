@@ -49,7 +49,7 @@ def check_name_is_free(kind: str, name: str, existing_names: list[str]) -> None:
     if normalize(name) in map(normalize, existing_names):
         raise InvalidInputError(
             f"There is already a {kind} called '{name}'. "
-            f"To change it, name it as '{kind}'."
+            "Choose another name, or change the existing one."
         )
 
 

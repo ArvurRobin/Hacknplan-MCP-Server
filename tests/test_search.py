@@ -38,6 +38,13 @@ class DateFilterTest(SearchTest):
         self.assertEqual(found, ["Done 2"])
         self.assertEqual(self.find(closed_since="2026-12-02", status="open"), [])
 
+    def test_closed_without_a_date(self):
+        for title, stage in (("No date", 2), ("Still open", 1)):
+            date = "2026-12-05T12:00:00Z"
+            self.api.add_task(title, stageId=stage, updateDate=date)
+        self.assertEqual(self.find(closed_since="2026-12-04"), ["No date"])
+        self.assertEqual(self.find(sort="closed")[0], "No date")
+
     def test_created(self):
         found = self.find(created_before="2026-12-02", status="all")
         self.assertEqual(found, ["Done 1", "Done 2"])

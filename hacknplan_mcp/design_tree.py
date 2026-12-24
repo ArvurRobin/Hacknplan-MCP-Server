@@ -19,10 +19,7 @@ def build_design_tree(answer: list | dict | None) -> list[DesignElement]:
     The API reference doesn't say whether elements contain their children or only point
     to their parent. This works with both.
     """
-    top_level = answer if isinstance(answer, list) else [answer or {}]
-    entries: dict[int, tuple[dict, int | None]] = {}
-    _collect_entries(top_level, None, entries)
-
+    entries = collect_entries(answer)
     children: dict[int | None, list[dict]] = {}
     for entry, parent_id in entries.values():
         # An element whose parent is unknown is shown at the top
@@ -31,7 +28,15 @@ def build_design_tree(answer: list | dict | None) -> list[DesignElement]:
     return _elements_below(None, (), children)
 
 
-def _collect_entries(
+def collect_entries(answer: list | dict | None) -> dict[int, tuple[dict, int | None]]:
+    """Return every element with the id of its parent. The keys are their own ids."""
+    top_level = answer if isinstance(answer, list) else [answer or {}]
+    entries: dict[int, tuple[dict, int | None]] = {}
+    _collect_level(top_level, None, entries)
+    return entries
+
+
+def _collect_level(
     level: list[dict],
     parent_id: int | None,
     entries: dict[int, tuple[dict, int | None]],
@@ -43,7 +48,7 @@ def _collect_entries(
             parent = parent_id or nested(entry, "parent", "designElementId")
             entries[element_id] = (entry, parent)
         children = entry.get("children") or []
-        _collect_entries(children, element_id or parent_id, entries)
+        _collect_level(children, element_id or parent_id, entries)
 
 
 def _elements_below(
