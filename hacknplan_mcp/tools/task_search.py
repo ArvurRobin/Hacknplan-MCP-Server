@@ -10,21 +10,26 @@ from hacknplan_mcp.errors import InvalidInputError, NotFoundError
 from hacknplan_mcp.items import item_path, read_item
 from hacknplan_mcp.project import Project
 from hacknplan_mcp.rendering import author_and_date, describe_task, section
-from hacknplan_mcp.schema import array, integer, string
+from hacknplan_mcp.schema import array, boolean, integer, string
 from hacknplan_mcp.text import format_date, join_parts, labeled
 from hacknplan_mcp.tools.attachments import describe_attachments
 from hacknplan_mcp.tools.comments import describe_comments
 from hacknplan_mcp.tools.registry import Tool
+from hacknplan_mcp.tools.task_fields import read_dependencies
 from hacknplan_mcp.tools.task_filter import (
     FILTER_INPUTS,
     MAX_SEARCHED_TASKS,
     NEWEST_FIRST,
     TaskFilter,
+    closing_date,
+    estimate,
     last_change,
 )
 from hacknplan_mcp.tools.time_tracking import describe_time_entries
+from hacknplan_mcp.type_hints import Any
 
 MAX_TASKS_OF_A_STORY = 200
+MAX_CHECKED_DEPENDENCIES = 200  # each task with dependencies takes a request
 
 # Names for the AI -> names that the API uses
 SORT_FIELDS = {
@@ -33,6 +38,12 @@ SORT_FIELDS = {
     "due": "duedate",
     "importance": "importancelevel",
 }
+# The server sorts by these itself, the latest or highest first
+OWN_SORT_KEYS: dict[str, Callable[[dict], Any]] = {
+    "updated": last_change,
+    "closed": closing_date,
+    "estimate": estimate,
+}
 
 
 @Tool(
@@ -40,28 +51,39 @@ SORT_FIELDS = {
     areas=("tasks",),
     inputs={
         **FILTER_INPUTS,
-        "sort": string(choices=(*SORT_FIELDS, "updated", "position")),
+        "sort": string(choices=(*SORT_FIELDS, *OWN_SORT_KEYS, "position")),
+        "reverse": boolean("The opposite order"),
         "limit": integer("Default 50", maximum=200),
     },
 )
 def find_tasks(
-    project: Project, sort: str = "id", limit: int = 50, **filters: str | int
+    project: Project,
+    sort: str = "id",
+    reverse: bool = False,
+    limit: int = 50,
+    **filters: str | float,
 ) -> str:
     """Search tasks, one line each. All filters are optional and can be combined.
 
-    sort=updated shows what changed recently. sort=position shows the cards of a board
-    from top to bottom, stage by stage.
+    The days of 'since' and 'before' are included. sort=updated and sort=closed start
+    with the latest, sort=estimate with the highest. sort=position shows the cards of a
+    board from top to bottom, stage by stage.
     """
+    if sort == "closed":
+        filters.setdefault("status", "closed")
     task_filter = TaskFilter(project, filters)
     wanted = limit + 1  # the extra one shows whether there are more
-    if sort == "updated":
-        found = heapq.nlargest(wanted, task_filter.find(**NEWEST_FIRST), last_change)
+    if sort in OWN_SORT_KEYS:
+        pick = heapq.nsmallest if reverse else heapq.nlargest
+        found = pick(wanted, task_filter.find(**NEWEST_FIRST), OWN_SORT_KEYS[sort])
     elif sort == "position":
         if not task_filter.query.get("boardId"):
             raise InvalidInputError("sort=position needs a board.")
-        found = heapq.nsmallest(wanted, task_filter.find(), _card_position(project))
+        pick = heapq.nlargest if reverse else heapq.nsmallest
+        found = pick(wanted, task_filter.find(), _card_position(project))
     else:
-        order = {"sortField": SORT_FIELDS[sort], "sortMode": "asc"}
+        direction = "desc" if reverse else "asc"
+        order = {"sortField": SORT_FIELDS[sort], "sortMode": direction}
         found = list(itertools.islice(task_filter.find(**order), wanted))
 
     lines = [describe_task(project, task) for task in found[:limit]]
@@ -81,15 +103,19 @@ def find_tasks(
 @Tool(
     title="Read tasks",
     areas=("tasks",),
-    inputs={"ids": array(integer(), "Task numbers", max_items=10)},
+    inputs={
+        "ids": array(integer(), "Task numbers", max_items=10),
+        "find_blocked": boolean("Also find the tasks that wait for these. Slower"),
+    },
     required=("ids",),
 )
-def get_tasks(project: Project, ids: list[int]) -> str:
+def get_tasks(project: Project, ids: list[int], find_blocked: bool = False) -> str:
     """Show everything about up to 10 tasks.
 
     That is the description, subtasks, dependencies, comments, logged time and
     attachments.
     """
+    waiting_tasks = _find_waiting_tasks(project, ids) if find_blocked else {}
     descriptions = []
     for task_id in ids:
         try:
@@ -97,8 +123,30 @@ def get_tasks(project: Project, ids: list[int]) -> str:
         except NotFoundError as error:
             descriptions.append(str(error))
         else:
-            descriptions.append("\n".join(_describe_details(project, task)))
+            lines = _describe_details(project, task)
+            if find_blocked:
+                lines += ["Blocks:", *(waiting_tasks[task_id] or ["nothing"])]
+            descriptions.append("\n".join(lines))
     return "\n\n---\n\n".join(descriptions)
+
+
+def _find_waiting_tasks(project: Project, ids: list[int]) -> dict[int, list[str]]:
+    """Return for each of these tasks which other tasks depend on it.
+
+    Hack'n'Plan only answers the opposite question, so every task with dependencies has
+    to be asked.
+    """
+    waiting_tasks: dict[int, list[str]] = {task_id: [] for task_id in ids}
+    tasks = (t for t in project.tasks(MAX_SEARCHED_TASKS) if t.get("hasDependencies"))
+    for task in itertools.islice(tasks, MAX_CHECKED_DEPENDENCIES):
+        for required_id in read_dependencies(project, task):
+            if required_id in waiting_tasks:
+                waiting_tasks[required_id].append(describe_task(project, task))
+    if next(tasks, None):
+        note = f"(only {MAX_CHECKED_DEPENDENCIES} tasks with dependencies were checked)"
+        for lines in waiting_tasks.values():
+            lines.append(note)
+    return waiting_tasks
 
 
 def _card_position(project: Project) -> Callable[[dict], tuple[int, int]]:

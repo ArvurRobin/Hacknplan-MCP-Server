@@ -6,7 +6,6 @@ from hacknplan_mcp.changes import ChangeSet
 from hacknplan_mcp.errors import InvalidInputError
 from hacknplan_mcp.items import id_of_item, item_label, read_item, set_closed
 from hacknplan_mcp.project import Project
-from hacknplan_mcp.rendering import is_closed_task
 from hacknplan_mcp.schema import boolean, string
 from hacknplan_mcp.text import summarize_changes
 from hacknplan_mcp.tools.inputs import (
@@ -14,8 +13,8 @@ from hacknplan_mcp.tools.inputs import (
     check_name_is_free,
     translate_details,
 )
+from hacknplan_mcp.tools.leftovers import Leftovers, open_tasks_of
 from hacknplan_mcp.tools.registry import Tool
-from hacknplan_mcp.tools.task_filter import MAX_SEARCHED_TASKS
 from hacknplan_mcp.undo import restore_value, undoes
 
 STATUS_INPUT = string(choices=("open", "closed"))
@@ -29,7 +28,9 @@ STATUS_INPUT = string(choices=("open", "closed"))
         "board": string("Existing board, name or id"),
         **DETAIL_INPUTS,
         "milestone": string(),
+        "info": string("General info of the board, Markdown"),
         "status": STATUS_INPUT,
+        "move_open_tasks_to": string("When closing: another board or 'backlog'"),
         "default": boolean("Make it the project's default board, or stop that"),
     },
 )
@@ -37,20 +38,25 @@ def save_board(
     project: Project,
     board: str = "",
     status: str | None = None,
+    move_open_tasks_to: str = "",
     default: bool | None = None,
     **details: str,
 ) -> str:
     """Create a board, or change one if you name an existing 'board'.
 
-    An empty text ('') empties a field. To be closed, a board must have no open tasks.
+    An empty text ('') empties a field. A board with open tasks can only be closed if
+    you say where they should go. Tasks that are done stay on the board.
     """
     fields = translate_details("board", details)
     if "milestone" in details:
         name = details["milestone"].strip()
         fields["milestoneId"] = project.id_of("milestone", name) if name else None
-    item = _find_item(project, "board", board, fields, status)
+    item = _find_item(project, "board", board, fields)
+    leftovers = _plan_closing(project, item, status, move_open_tasks_to)
     with ChangeSet(project) as change:
+        move_notes = leftovers.move(change) if leftovers else []
         item, notes = _save_item(change, "board", item, fields, status)
+        notes = move_notes + notes
         if default is not None:
             notes += _set_default(change, item, default)
     return change.report(_describe_result("board", item, notes))
@@ -75,31 +81,48 @@ def save_milestone(
     boards.
     """
     fields = translate_details("milestone", details)
-    item = _find_item(project, "milestone", milestone, fields, status)
+    item = _find_item(project, "milestone", milestone, fields)
+    if _is_closing(item, status):
+        _check_nothing_is_open(project, "milestone", item)
     with ChangeSet(project) as change:
         item, notes = _save_item(change, "milestone", item, fields, status)
     return change.report(_describe_result("milestone", item, notes))
 
 
-def _find_item(
-    project: Project, kind: str, wanted: str, fields: dict, status: str | None
-) -> dict | None:
-    """Return the item that should change, or None if a new one should be created.
-
-    This also checks everything that could go wrong, before anything has changed.
-    """
+def _find_item(project: Project, kind: str, wanted: str, fields: dict) -> dict:
+    """Return the item that should change, or an empty one if it has to be created."""
     if wanted.strip():
-        item = read_item(project, kind, project.id_of(kind, wanted))
-        if status == "closed" and not item.get("closingDate"):
-            _check_nothing_is_open(project, kind, item)
-        return item
+        return read_item(project, kind, project.id_of(kind, wanted))
     if "name" not in fields:
         raise InvalidInputError(
             f"Give a 'name' to create a {kind}, or name an existing '{kind}'."
         )
     existing_names = [entry["name"] for entry in project.entries(kind)]
     check_name_is_free(kind, fields["name"], existing_names)
-    return None
+    return {}
+
+
+def _is_closing(item: dict, status: str | None) -> bool:
+    """Return whether an existing item is open now and should be closed."""
+    return bool(item) and status == "closed" and not item.get("closingDate")
+
+
+def _plan_closing(
+    project: Project, board: dict, status: str | None, destination: str
+) -> Leftovers | None:
+    """Find the open tasks that have to leave a board before it can be closed."""
+    is_closing = _is_closing(board, status)
+    if is_closing and not destination:
+        _check_nothing_is_open(project, "board", board)
+    if not destination:
+        return None
+    if not is_closing:
+        raise InvalidInputError(
+            "'move_open_tasks_to' is for closing an open board. To move tasks without "
+            "closing it, use update_tasks."
+        )
+    project.settings.require_write("tasks")
+    return Leftovers(project, board, destination)
 
 
 def _check_nothing_is_open(project: Project, kind: str, item: dict) -> None:
@@ -107,24 +130,26 @@ def _check_nothing_is_open(project: Project, kind: str, item: dict) -> None:
     item_id = id_of_item(kind, item)
     if kind == "board":
         contents = "tasks"
-        tasks = project.tasks(MAX_SEARCHED_TASKS, boardId=item_id)
-        open_items = [f"#{t['workItemId']}" for t in tasks if not is_closed_task(t)]
+        advice = "Close them, or say with 'move_open_tasks_to' where they should go."
+        open_tasks = open_tasks_of(project, item_id)
+        open_items = [f"#{task['workItemId']}" for task in open_tasks]
     else:
         contents = "boards"
+        advice = "Close them or move them somewhere else first."
         boards = project.boards_of(item_id)
         open_items = [b["name"] for b in boards if not b.get("closingDate")]
     if open_items:
         raise InvalidInputError(
             f"{item['name']} still has open {contents}: {', '.join(open_items[:50])}. "
-            "Close them or move them somewhere else first."
+            f"{advice}"
         )
 
 
 def _save_item(
-    change: ChangeSet, kind: str, item: dict | None, fields: dict, status: str | None
+    change: ChangeSet, kind: str, item: dict, fields: dict, status: str | None
 ) -> tuple[dict, list[str]]:
     """Create or change a board or milestone. Return it and what is different now."""
-    if item is None:
+    if not item:
         item = change.create(kind, fields)
         notes = ["created"]
     else:

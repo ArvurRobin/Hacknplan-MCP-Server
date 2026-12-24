@@ -261,9 +261,16 @@ def is_same_value(field: str, first: Any, second: Any) -> bool:
     return (first or None) == (second or None)
 
 
+def field_label(kind: str, field: str) -> str:
+    """Return what people call a field. Boards have a description and general info."""
+    if kind == "board" and field == "generalInfo":
+        return "general info"
+    return FIELD_LABELS[field]
+
+
 def describe_field(project: Project, kind: str, field: str, value: object) -> str:
     """Put a field and its new value in words, for example 'stage: In progress'."""
-    label = FIELD_LABELS[field]
+    label = field_label(kind, field)
     if field == "isStory":
         return "converted to a user story" if value else "converted to a task"
     if field in ("description", "generalInfo"):  # usually too long to be repeated

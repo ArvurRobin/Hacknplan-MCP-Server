@@ -23,12 +23,13 @@ from hacknplan_mcp.undo import restore_value, undoes
 
 MAX_TASKS_WITH_TIME = 200  # each of them takes a request
 SHOWN_ENTRIES = 100
+MAX_COMMENT_LENGTH = 5000
 
 TIME_ENTRY_INPUT = record(
     {
         "task": integer("Task number"),
         "value": number("In the project's unit (hours or points)"),
-        "comment": string("What was done", max_length=5000),
+        "comment": string("What was done", max_length=MAX_COMMENT_LENGTH),
         "entry": integer("Id of an existing entry, to correct its value"),
     },
     required=("task", "value"),
@@ -122,6 +123,35 @@ def get_time_entries(
             "read, so the totals are too low. Name a board or a milestone."
         )
     return "\n".join(lines)
+
+
+def delete_time_entry(project: Project, task_id: int, entry_id: int) -> str:
+    """Delete logged time. Taking that back logs the same time again."""
+    task = read_item(project, "task", task_id)
+    entries = {e["workLogId"]: e for e in read_time_entries(project, task_id)}
+    if entry_id not in entries:
+        raise InvalidInputError(f"Task #{task_id} has no time entry {entry_id}.")
+    entry = entries[entry_id]
+    path = item_path(project, "task", task_id, "worklogs")
+    text = (
+        f"Deleted time entry {entry_id} ({project.effort(entry['value'])}) from "
+        f"{item_label('task', task)}"
+    )
+    undo_step = {"call": "POST", "path": path, "body": repeat_time_entry(entry)}
+    with ChangeSet(project) as change:
+        project.api.delete(f"{path}/{entry_id}")
+        change.record(f"task {task_id}", text, undo_step)
+    return change.report(text)
+
+
+def repeat_time_entry(entry: dict) -> dict:
+    """Return what is needed to log the same time again.
+
+    New entries always belong to the owner of the API key and get today's date. So the
+    comment mentions who worked and when.
+    """
+    comment = f"({author_and_date(entry)}) {entry.get('comment') or ''}"
+    return {"value": entry["value"], "comment": comment[:MAX_COMMENT_LENGTH]}
 
 
 def read_time_entries(project: Project, task_id: int) -> list[dict]:

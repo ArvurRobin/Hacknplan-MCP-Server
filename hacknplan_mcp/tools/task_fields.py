@@ -93,10 +93,16 @@ def fields_for_copy(project: Project, task: dict) -> dict:
     fields["tagIds"] = [tag["tagId"] for tag in task.get("tags") or []]
     members = task.get("assignedUsers") or []
     fields["assignedUserIds"] = [member["user"]["id"] for member in members]
-    path = item_path(project, "task", task["workItemId"], "dependencies")
-    required_tasks = [entry["workItem"] for entry in project.api.get_list(path)]
-    fields["dependencyIds"] = [required["workItemId"] for required in required_tasks]
+    fields["dependencyIds"] = read_dependencies(project, task)
     return fields
+
+
+def read_dependencies(project: Project, task: dict) -> list[int]:
+    """Return the numbers of the tasks that must be done before this one."""
+    if not (task.get("hasDependencies") or task.get("isBlocked")):
+        return []  # Hack'n'Plan doesn't have to be asked
+    path = item_path(project, "task", task["workItemId"], "dependencies")
+    return [entry["workItem"]["workItemId"] for entry in project.api.get_list(path)]
 
 
 def story_category(project: Project) -> dict:

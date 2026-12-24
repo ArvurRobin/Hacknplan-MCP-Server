@@ -6,7 +6,7 @@ from collections import namedtuple
 from collections.abc import Iterator
 
 from hacknplan_mcp.cache import ExpiringCache
-from hacknplan_mcp.design_tree import DesignElement, build_design_tree
+from hacknplan_mcp.design_tree import DesignElement, build_design_tree, find_branch
 from hacknplan_mcp.errors import InvalidInputError
 from hacknplan_mcp.matching import find_match
 from hacknplan_mcp.text import format_amount, normalize
@@ -135,6 +135,10 @@ class Project:
             if element.id == element_id:
                 return element
         raise InvalidInputError(f"There is no design element with the id {element_id}.")
+
+    def design_branch(self, element_id: int) -> list[DesignElement]:
+        """Return an element and everything inside of it, in the order of the tree."""
+        return find_branch(self.design_elements(), element_id)
 
     def design_element_id(self, wanted: str) -> int | None:
         """Find an element by name, id or path, for example 'Weapons > Rifle'."""

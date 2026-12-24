@@ -1,4 +1,4 @@
-"""Tools that create and copy tasks."""
+"""The tool that creates tasks."""
 
 from __future__ import annotations
 
@@ -6,23 +6,20 @@ from collections import namedtuple
 
 from hacknplan_mcp.changes import ChangeSet
 from hacknplan_mcp.errors import InvalidInputError
-from hacknplan_mcp.items import item_path, read_item
+from hacknplan_mcp.items import item_path
 from hacknplan_mcp.project import Project
 from hacknplan_mcp.rendering import describe_task
 from hacknplan_mcp.schema import array, boolean, integer, record, string
 from hacknplan_mcp.text import nested, normalize
 from hacknplan_mcp.tools.registry import Tool
-from hacknplan_mcp.tools.subtasks import subtasks_of
 from hacknplan_mcp.tools.task_fields import (
     SHARED_INPUTS,
     TASK_INPUTS,
     category_names,
-    fields_for_copy,
     translate_fields,
 )
 
 MAX_NEW_TASKS = 25
-MAX_COPIED_TASKS = 40
 
 NEW_TASK_INPUT = record(
     {
@@ -76,50 +73,6 @@ def create_tasks(project: Project, tasks: list[dict], **shared_fields: str) -> s
                 line += _move_to_stage(project, task, plan.stage_id)
             lines.append(line)
     return change.report(*lines)
-
-
-@Tool(
-    title="Duplicate a task",
-    access="write",
-    areas=("tasks",),
-    inputs={
-        "task": integer("Number of the task or story"),
-        "title": string("Default: the old title with '(copy)'"),
-        "include_tasks": boolean("For a story: copy its tasks as well. Default: true"),
-    },
-    required=("task",),
-    only_adds=True,
-)
-def duplicate_task(
-    project: Project, task: int, title: str = "", include_tasks: bool = True
-) -> str:
-    """Copy a task, or a user story together with its tasks.
-
-    The copy has the same description, estimate, board, tags, members, subtasks and
-    dependencies. It starts in the first stage, without comments, logged time and
-    attachments.
-    """
-    original = read_item(project, "task", task)
-    child_ids = []
-    if original.get("isStory") and include_tasks:
-        children = project.tasks(MAX_COPIED_TASKS + 1, parentStoryId=task)
-        child_ids = [child["workItemId"] for child in children]
-    if len(child_ids) > MAX_COPIED_TASKS:
-        raise InvalidInputError(
-            f"This story has more than {MAX_COPIED_TASKS} tasks. Copy it without them "
-            "(include_tasks=false) and create the ones that you need."
-        )
-
-    fields = _plan_copy(project, original)
-    fields["title"] = title.strip() or f"{original['title']} (copy)"
-    child_fields = {
-        child_id: _plan_copy(project, read_item(project, "task", child_id))
-        for child_id in child_ids
-    }
-    with ChangeSet(project) as change:
-        copy = change.create("task", fields)
-        copies = [copy, *_copy_children(change, copy["workItemId"], child_fields)]
-    return change.report(*(f"Created {describe_task(project, new)}" for new in copies))
 
 
 def _move_to_stage(project: Project, new_task: dict, stage_id: int) -> str:
@@ -188,33 +141,3 @@ def _default_importance_id(project: Project) -> int:
     middle_level = levels[len(levels) // 2]
     default_level = next((level for level in levels if level.get("isDefault")), None)
     return (default_level or middle_level)["importanceLevelId"]
-
-
-def _plan_copy(project: Project, task: dict) -> dict:
-    """Return the fields for a copy of a task."""
-    subtasks = subtasks_of(project, task["workItemId"]).read()
-    titles = [subtask["title"] for subtask in subtasks]
-    return {**fields_for_copy(project, task), "subTasks": titles}
-
-
-def _copy_children(
-    change: ChangeSet, story_id: int, child_fields: dict[int, dict]
-) -> list[dict]:
-    """Create the tasks of a copied story.
-
-    If they depend on each other, the copies have to depend on the copies.
-    """
-    copies = {}  # the number of the original -> its copy
-    for old_id, fields in child_fields.items():
-        dependencies = fields["dependencyIds"]
-        others = [task_id for task_id in dependencies if task_id not in child_fields]
-        copy_fields = {**fields, "parentId": story_id, "dependencyIds": others}
-        copies[old_id] = change.create("task", copy_fields)
-
-    for old_id, fields in child_fields.items():
-        copy_id = copies[old_id]["workItemId"]
-        path = item_path(change.project, "task", copy_id, "dependencies")
-        for task_id in fields["dependencyIds"]:
-            if task_id in copies:
-                change.project.api.post(path, copies[task_id]["workItemId"])
-    return list(copies.values())

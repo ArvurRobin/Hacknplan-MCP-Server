@@ -2,13 +2,18 @@
 
 from __future__ import annotations
 
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 
 from hacknplan_mcp.project import Project
-from hacknplan_mcp.rendering import is_closed_task
-from hacknplan_mcp.schema import integer, string
-from hacknplan_mcp.text import format_date, parse_date
-from hacknplan_mcp.tools.inputs import DATE, DESIGN_ELEMENT
+from hacknplan_mcp.rendering import author_of, is_closed_task
+from hacknplan_mcp.schema import integer, number, string
+from hacknplan_mcp.text import format_date, nested, normalize, parse_date
+from hacknplan_mcp.tools.inputs import (
+    CHILD_ELEMENTS,
+    DATE,
+    DESIGN_ELEMENT,
+    find_design_element,
+)
 from hacknplan_mcp.tools.task_fields import translate_value
 
 MAX_SEARCHED_TASKS = 2000
@@ -19,6 +24,7 @@ PLACE_INPUTS = {
     "board": string("Name, id or 'backlog'"),
     "milestone": string(),
     "design_element": DESIGN_ELEMENT,
+    "include_child_elements": CHILD_ELEMENTS,
     "story": integer("Number of a story, to get its tasks"),
 }
 FILTER_INPUTS = {
@@ -28,10 +34,18 @@ FILTER_INPUTS = {
     "category": string(),
     "importance": string(),
     "tag": string(),
-    "assigned_to": string("Member name or 'me'"),
+    "assigned_to": string("Member name, 'me' or 'nobody'"),
+    "created_by": string("Member name or 'me'"),
     "status": string("Default: open", choices=("open", "closed", "all")),
+    "due_since": DATE,
     "due_before": DATE,
+    "created_since": DATE,
+    "created_before": DATE,
     "updated_since": DATE,
+    "closed_since": DATE,
+    "closed_before": DATE,
+    "min_estimate": number(),
+    "max_estimate": number("0 finds tasks without an estimate"),
 }
 
 # These filters are applied by Hack'n'Plan itself: our name -> the name in the API
@@ -46,6 +60,7 @@ QUERY_FIELDS = {
     "category": "categoryId",
     "importance": "importanceLevelId",
 }
+NOBODY = "nobody"
 NEWEST_FIRST = {"sortField": "id", "sortMode": "desc"}
 
 
@@ -56,6 +71,7 @@ class TaskFilter:
         """Translate names into ids. An empty text means that a filter isn't used."""
         filters = {name: value for name, value in filters.items() if value != ""}
         self._project = project
+        self._conditions = _find_conditions(project, filters)
         self.query = {
             field: translate_value(project, name, filters[name])
             for name, field in QUERY_FIELDS.items()
@@ -63,12 +79,6 @@ class TaskFilter:
         }
         if "board" in filters:
             self.query["boardId"] = self.query["boardId"] or 0  # 0 is the backlog
-        self._tag_id = project.id_of("tag", filters["tag"]) if "tag" in filters else 0
-        self._due_before = _normalized_date(filters.get("due_before", ""))
-        self._updated_since = _normalized_date(filters.get("updated_since", ""))
-        # Tasks in a closed stage are always closed, so a stage alone shows all of them
-        default_status = "all" if "stage" in filters else "open"
-        self._status = filters.get("status", default_status)
         self.searched_tasks = 0
 
     def find(self, **order: str) -> Iterator[dict]:
@@ -78,22 +88,76 @@ class TaskFilter:
         """
         for task in self._project.tasks(MAX_SEARCHED_TASKS, **self.query, **order):
             self.searched_tasks += 1
-            if self._matches(task):
+            if all(is_met(task) for is_met in self._conditions):
                 yield task
 
-    def _matches(self, task: dict) -> bool:
-        """Apply the filters that Hack'n'Plan doesn't know."""
-        if self._status != "all" and is_closed_task(task) != (self._status == "closed"):
-            return False
-        if self._tag_id and not _has_tag(task, self._tag_id):
-            return False
-        if self._due_before:
-            due_date = format_date(task.get("dueDate"))
-            if not due_date or due_date > self._due_before:
-                return False
-        if self._updated_since:
-            return format_date(last_change(task)) >= self._updated_since
-        return True
+
+def _find_conditions(project: Project, filters: dict) -> list[Callable[[dict], bool]]:
+    """Return a function for each filter that Hack'n'Plan doesn't know.
+
+    These filters are taken out of 'filters'. What is left goes to Hack'n'Plan.
+    """
+    conditions = [_status_condition(filters)]
+    if "tag" in filters:
+        tag_id = project.id_of("tag", filters["tag"])
+        conditions.append(lambda task: _has_tag(task, tag_id))
+    if normalize(filters.get("assigned_to", "")) == NOBODY:
+        del filters["assigned_to"]
+        conditions.append(lambda task: not task.get("assignedUsers"))
+    if "created_by" in filters:
+        creator_id = project.member_id(filters["created_by"])
+        conditions.append(lambda task: author_of(task).get("id") == creator_id)
+    if filters.get("include_child_elements") and "design_element" in filters:
+        top_element = find_design_element(project, filters.pop("design_element"))
+        branch_ids = {element.id for element in project.design_branch(top_element)}
+        conditions.append(
+            lambda task: nested(task, "designElement", "designElementId") in branch_ids
+        )
+    if "min_estimate" in filters or "max_estimate" in filters:
+        lowest = filters.get("min_estimate", 0)
+        highest = filters.get("max_estimate", float("inf"))
+        conditions.append(lambda task: lowest <= estimate(task) <= highest)
+    conditions += [
+        _date_condition(read_date, filters.get(since, ""), filters.get(before, ""))
+        for since, before, read_date in DATE_FILTERS
+        if since in filters or before in filters
+    ]
+    return conditions
+
+
+def _status_condition(filters: dict) -> Callable[[dict], bool]:
+    """Return whether open tasks, closed tasks or all of them are wanted."""
+    # Without a wish, only open tasks are shown. But tasks in a closed stage, and those
+    # with a closing date, are never open
+    shows_all = {"stage", "closed_since", "closed_before"} & filters.keys()
+    status = filters.get("status", "all" if shows_all else "open")
+    if status == "all":
+        return lambda task: True
+    return lambda task: is_closed_task(task) == (status == "closed")
+
+
+def _date_condition(
+    read_date: Callable[[dict], str | None], since: str, before: str
+) -> Callable[[dict], bool]:
+    """Return whether a date of a task is within two days, both included."""
+    first_day = format_date(parse_date(since))
+    last_day = format_date(parse_date(before)) or "9999"
+
+    def is_within(task: dict) -> bool:
+        date = format_date(read_date(task))
+        return bool(date) and first_day <= date <= last_day
+
+    return is_within
+
+
+def estimate(task: dict) -> float:
+    """Return the estimate of a task. It's 0 if there is none."""
+    return task.get("estimatedCost") or 0
+
+
+def closing_date(task: dict) -> str:
+    """Return when a task was closed. An open task has an empty text."""
+    return (task.get("closingDate") or "").rstrip("Z") if is_closed_task(task) else ""
 
 
 def last_change(task: dict) -> str:
@@ -116,6 +180,10 @@ def _has_tag(task: dict, tag_id: int) -> bool:
     return any(tag["tagId"] == tag_id for tag in task.get("tags") or [])
 
 
-def _normalized_date(text: str) -> str:
-    """Check a date and return it as YYYY-MM-DD, which can be compared as text."""
-    return format_date(parse_date(text))
+# Two filters for each date: since which day, until which day, and how to read the date
+DATE_FILTERS = (
+    ("due_since", "due_before", lambda task: task.get("dueDate")),
+    ("created_since", "created_before", lambda task: task.get("creationDate")),
+    ("updated_since", "", last_change),
+    ("closed_since", "closed_before", closing_date),
+)

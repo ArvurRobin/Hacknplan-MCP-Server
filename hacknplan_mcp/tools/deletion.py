@@ -20,18 +20,26 @@ from hacknplan_mcp.items import (
     set_closed,
 )
 from hacknplan_mcp.project import Project
-from hacknplan_mcp.rendering import author_and_date
 from hacknplan_mcp.schema import boolean, integer, string
 from hacknplan_mcp.stories import keep_own_place
 from hacknplan_mcp.text import labeled, nested
 from hacknplan_mcp.tools.attachments import read_attachments
-from hacknplan_mcp.tools.comments import MAX_COMMENT_LENGTH, read_comments
+from hacknplan_mcp.tools.comments import (
+    MAX_COMMENT_LENGTH,
+    delete_comment,
+    read_comments,
+    repeat_comment,
+)
 from hacknplan_mcp.tools.planning import set_default_board
 from hacknplan_mcp.tools.registry import Tool
 from hacknplan_mcp.tools.subtasks import subtasks_of
 from hacknplan_mcp.tools.task_fields import fields_for_copy
 from hacknplan_mcp.tools.task_filter import tasks_with_tag
-from hacknplan_mcp.tools.time_tracking import read_time_entries
+from hacknplan_mcp.tools.time_tracking import (
+    delete_time_entry,
+    read_time_entries,
+    repeat_time_entry,
+)
 from hacknplan_mcp.undo import undoes
 
 # How to find the tasks inside of an item. Tags are missing here on purpose, because a
@@ -43,12 +51,25 @@ TASK_FILTERS = {
 }
 
 
+DELETABLE_KINDS = (
+    "task",
+    "board",
+    "milestone",
+    "design_element",
+    "tag",
+    "comment",
+    "time_entry",
+)
+
+
 @Tool(
     title="Delete an item",
     access="delete",
     inputs={
-        "kind": string(choices=("task", "board", "milestone", "design_element", "tag")),
+        "kind": string(choices=DELETABLE_KINDS),
         "item_id": integer("Task number, or id of the other kinds"),
+        "in_task": integer("Where the comment or time entry is"),
+        "in_design_element": string("Where the comment is, if it isn't in a task"),
         "lose_attachments": boolean(
             "Attached files can't be restored. Set this only if the user agrees"
         ),
@@ -56,15 +77,28 @@ TASK_FILTERS = {
     required=("kind", "item_id"),
 )
 def delete_item(
-    project: Project, kind: str, item_id: int, lose_attachments: bool = False
+    project: Project,
+    kind: str,
+    item_id: int,
+    *,
+    in_task: int | None = None,
+    in_design_element: str | None = None,
+    lose_attachments: bool = False,
 ) -> str:
-    """Delete one task, board, milestone, design element or tag.
+    """Delete one task, board, milestone, design element, tag, comment or time entry.
 
     Use it only when the user clearly asked for it. The item must not contain anything
     else, but a tag may be in use: it disappears from all tasks. undo_change creates the
     item again with a new number, together with its subtasks, comments and logged time,
     and puts a tag back on its tasks.
     """
+    if kind == "comment":
+        return delete_comment(project, in_task, in_design_element, item_id)
+    if kind == "time_entry":
+        if in_task is None:
+            raise InvalidInputError("In which task is the time entry? Set 'in_task'.")
+        project.settings.require_write("tasks")
+        return delete_time_entry(project, in_task, item_id)
     kind = kind.replace("_", " ")
     project.settings.require_write(ITEM_KINDS[kind].area)
     item = read_item(project, kind, item_id)
@@ -116,11 +150,7 @@ def _check_has_no_attachments(project: Project, kind: str, item: dict) -> None:
 
 
 def _take_snapshot(project: Project, kind: str, item: dict) -> dict:
-    """Collect everything that is needed to create an item again.
-
-    New comments and time entries always belong to the owner of the API key and get
-    today's date. So their text mentions who wrote them and when.
-    """
+    """Collect everything that is needed to create an item again."""
     item_id = id_of_item(kind, item)
     fields = current_fields(project, kind, item)
     snapshot: dict = {"deleted_item": kind, "fields": fields}  # see undo.py
@@ -133,9 +163,10 @@ def _take_snapshot(project: Project, kind: str, item: dict) -> dict:
         snapshot["is_default"] = bool(item.get("isDefault"))
     if kind in ("task", "design element"):
         snapshot["comments"] = [
-            f"({author_and_date(comment)}) {comment['text']}"
+            part
             for comment in read_comments(project, kind, item_id)
             if not comment.get("workLog")  # these come back with the time entry
+            for part in repeat_comment(comment)
         ]
     return snapshot
 
@@ -153,11 +184,7 @@ def _take_task_snapshot(project: Project, task: dict) -> dict:
         "stage_id": nested(task, "stage", "stageId"),
         "finished_subtasks": finished,
         "time_entries": [
-            {
-                "value": entry["value"],
-                "comment": f"({author_and_date(entry)}) {entry.get('comment') or ''}",
-            }
-            for entry in read_time_entries(project, task_id)
+            repeat_time_entry(entry) for entry in read_time_entries(project, task_id)
         ],
     }
 
@@ -235,7 +262,7 @@ class ItemRestorer:
             subtasks.set_field(ids[position], "isCompleted", True)
 
     def _add_comment(self, path: str, comment: str) -> None:
-        """Write a comment again. With the author it can be too long for one."""
+        """Write a comment again. Before 1.7.0, one text could be too long for one."""
         for start in range(0, len(comment), MAX_COMMENT_LENGTH):
             part = comment[start : start + MAX_COMMENT_LENGTH]
             self._project.api.post(f"{path}/comments", part)

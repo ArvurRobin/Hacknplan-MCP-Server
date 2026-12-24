@@ -9,10 +9,11 @@ from hacknplan_mcp.errors import InvalidInputError
 from hacknplan_mcp.items import read_item
 from hacknplan_mcp.project import Project
 from hacknplan_mcp.rendering import describe_task, section
-from hacknplan_mcp.schema import array, integer, record, string
+from hacknplan_mcp.schema import array, boolean, integer, record, string
 from hacknplan_mcp.text import join_parts, normalize, summarize_changes
 from hacknplan_mcp.tools.attachments import describe_attachments
 from hacknplan_mcp.tools.comments import describe_comments
+from hacknplan_mcp.tools.design_document import write_design_document
 from hacknplan_mcp.tools.inputs import DESIGN_ELEMENT, DETAIL_INPUTS, translate_details
 from hacknplan_mcp.tools.registry import Tool
 
@@ -36,15 +37,25 @@ ElementPlan = namedtuple("ElementPlan", "element_id fields new_parent")
 @Tool(
     title="Show design model",
     areas=("design_model",),
-    inputs={"element": DESIGN_ELEMENT},
+    inputs={
+        "element": DESIGN_ELEMENT,
+        "as_document": boolean("With all descriptions, as one text"),
+        "start": integer("Continue a long document at this character"),
+    },
 )
-def get_design_model(project: Project, element: str = "") -> str:
+def get_design_model(
+    project: Project, element: str = "", as_document: bool = False, start: int = 0
+) -> str:
     """Show the game design model as a tree with task counts.
 
-    With 'element': its description, contents, tasks, comments and attachments.
+    With 'element': its description, contents, tasks, comments and attachments. With
+    'as_document': the whole model, or one element with everything inside of it, as a
+    document with a heading for each element.
     """
     project.forget("design element")  # the task counts have to be up to date
     element_id = project.design_element_id(element)
+    if as_document:
+        return write_design_document(project, element_id, start)
     if element_id is not None:
         return _describe_element(project, element_id)
 

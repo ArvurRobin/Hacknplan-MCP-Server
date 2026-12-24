@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 import time
 from collections import deque
 from collections.abc import Iterator
@@ -54,7 +55,6 @@ class HackNPlanApi:
             "Authorization": f"ApiKey {api_key}",
             "User-Agent": f"hacknplan-mcp/{__version__}",
             "Accept": "application/json",
-            "Content-Type": "application/json",
         }
         self._connection: HttpConnection | None = None
         # When the latest requests were sent, the oldest one first
@@ -108,6 +108,27 @@ class HackNPlanApi:
         first attempt may have worked, and nobody wants to have the same task twice.
         """
         payload = None if body is None else json.dumps(body).encode()
+        return self._request(method, path, payload, "application/json")
+
+    def upload(self, path: str, name: str, file_type: str, data: bytes) -> Any:
+        """Attach a file, the way a form in a browser does it.
+
+        The name must not contain quotes or line breaks, see attachment_upload.py.
+        """
+        boundary = os.urandom(16).hex()  # a line that doesn't appear in the file
+        head = (
+            f"--{boundary}\r\n"
+            f'Content-Disposition: form-data; name="file"; filename="{name}"\r\n'
+            f"Content-Type: {file_type}\r\n\r\n"
+        )
+        payload = head.encode() + data + f"\r\n--{boundary}--\r\n".encode()
+        content_type = f"multipart/form-data; boundary={boundary}"
+        return self._request("POST", path, payload, content_type)
+
+    def _request(
+        self, method: str, path: str, payload: bytes | None, content_type: str
+    ) -> Any:
+        """Send a request, again if necessary, and return the decoded answer."""
         is_reading = method == "GET"
 
         attempt = 0
@@ -116,7 +137,9 @@ class HackNPlanApi:
             can_try_again = attempt < MAX_ATTEMPTS
             self._respect_rate_limit()
             try:
-                status, headers, answer = self._send(method, path, payload)
+                status, headers, answer = self._send(
+                    method, path, payload, content_type
+                )
             except OSError as error:
                 self.close()
                 if not (is_reading and can_try_again):
@@ -166,7 +189,7 @@ class HackNPlanApi:
             time.sleep(delay)
 
     def _send(
-        self, method: str, path: str, payload: bytes | None
+        self, method: str, path: str, payload: bytes | None, content_type: str
     ) -> tuple[int, dict[str, str], bytes]:
         """Send one request, if possible through the connection that is still open."""
         is_old = time.monotonic() - self._sent_at[-1] > KEEP_ALIVE
@@ -176,7 +199,11 @@ class HackNPlanApi:
         self._sent_at.append(time.monotonic())
         path = self._base_path + path
         return self._connection.exchange(
-            method, path, self._headers, payload, MAX_ANSWER_SIZE
+            method,
+            path,
+            {**self._headers, "Content-Type": content_type},
+            payload,
+            MAX_ANSWER_SIZE,
         )
 
     def _fetch_file(

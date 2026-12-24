@@ -25,9 +25,9 @@ from collections.abc import Callable
 
 from hacknplan_mcp.errors import ConflictError, NotFoundError
 from hacknplan_mcp.items import (
-    FIELD_LABELS,
     current_fields,
     describe_field,
+    field_label,
     find_differences,
     is_same_value,
     item_label,
@@ -98,7 +98,7 @@ def _restore_fields(project: Project, step: dict, _text: str) -> str:
         if is_same_value(field, current.get(field), value):
             old_values[field] = step["old"].get(field)
         else:
-            changed_since.append(FIELD_LABELS[field])
+            changed_since.append(field_label(kind, field))
 
     _, restored = find_differences(project, kind, item, old_values)
     notes = [

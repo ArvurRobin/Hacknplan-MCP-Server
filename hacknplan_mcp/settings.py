@@ -26,7 +26,7 @@ PERMISSION_LEVELS = {
     "milestones": ("off", "read", "write"),
     "design_model": ("off", "read", "write"),
     "members": ("read", "write"),
-    "attachments": ("off", "read"),
+    "attachments": ("off", "read", "write"),
 }
 DELETE_MODES = ("no", "undo", "yes")
 
