@@ -87,12 +87,14 @@ class ServerTest(unittest.TestCase):
             "HACKNPLAN_MCP_CONFIG": config_file,
             "STATE_DIRECTORY": cls.folder.name,
         }
-        cls.server = subprocess.Popen(
-            [sys.executable, "-s", "-S", os.path.join(FOLDER, "server.py")],
-            env=environment,
-            cwd="/",
-            stdout=subprocess.DEVNULL,
-        )
+        cls.log_path = os.path.join(cls.folder.name, "log")
+        with open(cls.log_path, "wb") as log_file:
+            cls.server = subprocess.Popen(
+                [sys.executable, "-s", "-S", os.path.join(FOLDER, "server.py")],
+                env=environment,
+                cwd="/",
+                stdout=log_file,
+            )
         for _ in range(100):
             try:
                 socket.create_connection(("127.0.0.1", cls.port)).close()
@@ -134,9 +136,53 @@ class ServerTest(unittest.TestCase):
         self.assertEqual(caught.exception.code, 401)
         caught.exception.close()
 
+    def connect(self, head: str) -> socket.socket:
+        """Send only the beginning of a request."""
+        connection = socket.create_connection(("127.0.0.1", self.port), timeout=10)
+        self.addCleanup(connection.close)
+        connection.sendall(f"POST /mcp HTTP/1.1\r\n{head}\r\n".encode())
+        return connection
+
+    def test_strangers_cannot_block_the_server(self):
+        """Without the key, nobody waits for the rest of the request."""
+        strangers = [self.connect("Content-Length: 900000\r\n") for _ in range(3)]
+        started_at = time.monotonic()
+        self.assertEqual(self.send("ping", {}), {})
+        self.assertLess(time.monotonic() - started_at, 5)
+        for stranger in strangers:
+            self.assertIn(b" 401 ", stranger.recv(1000))
+
+    def test_refusal_arrives_while_the_content_is_still_on_its_way(self):
+        connection = self.connect("Content-Length: 900000\r\n")
+        connection.sendall(b"x" * 900_000)
+        self.assertIn(b" 401 ", connection.recv(1000))
+
+    def test_too_large_request(self):
+        key = f"X-API-Key: {SECRET_KEY}\r\n"
+        connection = self.connect(f"{key}Content-Length: 1500000\r\n")
+        connection.sendall(b"x" * 1_500_000)
+        self.assertIn(b" 413 ", connection.recv(1000))
+
+    def test_refusals_are_logged(self):
+        """The last address comes from the web server, the others can be made up."""
+        examples = {
+            "X-Forwarded-For: 6.6.6.6, 192.0.2.7\r\n": "Refused 192.0.2.7: no key",
+            "X-Forwarded-For: 2001:db8::7\r\nX-API-Key: secret-guess\r\n": (
+                "Refused 2001:db8::7: wrong key"
+            ),
+            "X-Forwarded-For: \x1b[31mred\r\n": "Refused an unknown address: no key",
+        }
+        for head, expected in examples.items():
+            with self.subTest(expected):
+                self.connect(head).recv(1000)
+                with open(self.log_path, encoding="utf-8") as file:
+                    text = file.read()
+                self.assertIn(expected, text)
+                self.assertNotIn("secret-guess", text)
+
     def test_version_and_tools(self):
         info = self.send("initialize", {"protocolVersion": "2025-11-25"})
-        self.assertEqual(info["serverInfo"]["version"], "1.5.0")
+        self.assertEqual(info["serverInfo"]["version"], "1.5.1")
         names = [tool["name"] for tool in self.send("tools/list", {})["tools"]]
         self.assertIn("read_attachment", names)
 

@@ -9,11 +9,13 @@ quiet minutes the program ends, and systemd waits for the next connection.
 
 from __future__ import annotations
 
+import contextlib
+import io
 import json
 import os
 import re
 import socket
-from io import BufferedReader
+import time
 
 from hacknplan_mcp.application import Application, log, log_exception
 from hacknplan_mcp.http_messages import HttpError, read_body, read_head, send_message
@@ -27,7 +29,8 @@ except ImportError:
 
 ENDPOINT = "/mcp"  # the path in the address that the AI knows
 MAX_REQUEST_SIZE = 1024 * 1024  # bytes
-REQUEST_TIMEOUT = 20  # seconds
+REQUEST_TIMEOUT = 20  # seconds for the whole request, not for each part of it
+HANG_UP_TIMEOUT = 0.5  # seconds to wait for the rest of a request that was refused
 SYSTEMD_SOCKET = 3  # systemd always hands over the open port under this number
 LOCAL_ORIGIN = r"http://([^/]+\.)?(localhost|127\.0\.0\.1)(:\d+)?"
 
@@ -64,38 +67,79 @@ def _open_port(application: Application) -> tuple[socket.socket, bool]:
     return listener, False
 
 
-def _handle_connection(application: Application, connection: socket.socket) -> None:
-    """Read a request and answer it."""
-    connection.settimeout(REQUEST_TIMEOUT)
-    with connection.makefile("rb") as stream:
-        try:
-            method, path, headers, body = _read_request(stream)
-        except HttpError as error:
-            _send_reply(connection, Reply(error.status, None))
-            # The other side only sees the answer after it has sent everything
-            connection.shutdown(socket.SHUT_WR)
-            connection.settimeout(2)
-            stream.read(2 * MAX_REQUEST_SIZE)
-            return
+class _TimedReader(io.RawIOBase):
+    """Reads from a connection until the time is up.
 
+    The time limit of a socket starts again with every byte that arrives. Somebody who
+    sends one byte every few seconds could block the server for hours.
+    """
+
+    def __init__(self, connection: socket.socket, seconds: float) -> None:
+        """Start the clock."""
+        self._connection = connection
+        self.allow(seconds)
+
+    def allow(self, seconds: float) -> None:
+        """Start the clock again with another limit."""
+        self._deadline = time.monotonic() + seconds
+
+    def readable(self) -> bool:
+        """Tell BufferedReader that it can read from here."""
+        return True
+
+    def readinto(self, buffer: memoryview) -> int:  # type: ignore[override]
+        """Fill the buffer with what arrives next. BufferedReader calls this."""
+        remaining = self._deadline - time.monotonic()
+        if remaining <= 0:
+            raise socket.timeout("the request took too long")
+        self._connection.settimeout(remaining)
+        return self._connection.recv_into(buffer)
+
+
+def _handle_connection(application: Application, connection: socket.socket) -> None:
+    """Read a request and answer it.
+
+    The key is checked before the content is read. Otherwise, strangers could keep the
+    server busy with a content that arrives slowly.
+    """
+    reader = _TimedReader(connection, REQUEST_TIMEOUT)
+    stream: io.BufferedReader = io.BufferedReader(reader)
+    is_complete = False
     try:
+        method, path, headers = _read_request_head(stream)
         application.refresh()
         reply = _refuse(application, method, path, headers)
         if reply is None:
+            body = read_body(stream, headers, MAX_REQUEST_SIZE)
+            is_complete = True
             reply = _answer(application, headers, body)
+        elif reply.status == 401:
+            _log_wrong_key(headers)
+    except HttpError as error:
+        reply = Reply(error.status, None)
+    except OSError:  # nobody is there any more, or it took too long
+        raise
     except Exception:  # a mistake in this program must not stop it
         log_exception()
         reply = Reply(500, None)
+
+    connection.settimeout(REQUEST_TIMEOUT)
     _send_reply(connection, reply)
+    if not is_complete:
+        # Hanging up now could destroy the answer while the other side is still sending
+        connection.shutdown(socket.SHUT_WR)
+        reader.allow(HANG_UP_TIMEOUT)
+        with contextlib.suppress(OSError):
+            stream.read(2 * MAX_REQUEST_SIZE)
 
 
-def _read_request(stream: BufferedReader) -> tuple[str, str, dict[str, str], bytes]:
-    """Return the method, the path, the headers and the content of a request."""
+def _read_request_head(stream: io.BufferedReader) -> tuple[str, str, dict[str, str]]:
+    """Return the method, the path and the headers of a request."""
     first_line, headers = read_head(stream)
     if len(first_line) != 3:
         raise HttpError("the request isn't HTTP")
     method, path, _version = first_line
-    return method, path, headers, read_body(stream, headers, MAX_REQUEST_SIZE)
+    return method, path, headers
 
 
 def _answer(application: Application, headers: dict[str, str], body: bytes) -> Reply:
@@ -134,6 +178,16 @@ def _has_secret_key(headers: dict[str, str], secret_key: str) -> bool:
     if key[:7].lower() == "bearer ":
         key = key[7:]
     return compare_digest(key.strip().encode(), secret_key.encode())
+
+
+def _log_wrong_key(headers: dict[str, str]) -> None:
+    """Write down who was refused. Only the web server in front knows the address."""
+    has_key = headers.get("authorization") or headers.get("x-api-key")
+    # The web server adds the address at the end. What comes before it can be made up
+    address = headers.get("x-forwarded-for", "").rpartition(",")[2].strip()
+    if not re.fullmatch(r"[0-9A-Fa-f.:]{2,45}", address):
+        address = "an unknown address"
+    log(f"Refused {address}: {'wrong key' if has_key else 'no key'}")
 
 
 def _send_reply(connection: socket.socket, reply: Reply) -> None:

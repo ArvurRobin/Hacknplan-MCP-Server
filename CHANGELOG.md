@@ -1,5 +1,22 @@
 # Changelog
 
+## 1.5.1 (2026-12-24)
+
+This version makes the server more robust after a security review. `config.ini` doesn't need any changes.
+
+**Updating:** if your server uses Apache or Caddy and `allowed_ips = all`, install this version soon. With nginx, create the web server settings again if you want to see the addresses of refused requests in the log.
+
+### Fixed
+
+- **Strangers could block the server.** It read a whole request before it checked the secret key. Behind Apache or Caddy, a single slow request without a key was enough to keep everybody else waiting. Now the key comes first. nginx wasn't affected, because it collects a request before it passes it on.
+- **Time limit:** the 20 seconds for a request now count for all of it. Before, they started again with every byte.
+- **`timezone`** accepted the path of any file, for example `/etc/passwd`. That did no harm, but it hid mistakes.
+
+### Added
+
+- **Refused requests are in the log**, with the address and whether the key was wrong or missing. The key itself is never written down.
+- **Reminders to get a certificate** in `install.sh`, `server.py webserver` and the README, because the secret key isn't encrypted without one.
+
 ## 1.5.0 (2026-12-24)
 
 This version is open to all AIs, not only to Claude. MCP is an open standard, so most of the server already worked with others. But the address filter only let Anthropic in, and names and documentation were written for Claude.

@@ -1,5 +1,6 @@
 """Tests for reading HTTP, with a server that sends exactly what a test wants."""
 
+import contextlib
 import io
 import socket
 import threading
@@ -10,6 +11,7 @@ from unittest import mock
 from hacknplan_mcp.api_client import HackNPlanApi
 from hacknplan_mcp.errors import ApiError
 from hacknplan_mcp.http_messages import HttpError, TooLargeError, read_body, read_head
+from hacknplan_mcp.http_server import _TimedReader
 
 OK = b"HTTP/1.1 200 OK\r\n"
 
@@ -168,6 +170,30 @@ class RateLimitTest(unittest.TestCase):
         self.assertLess(sent_at[4] - sent_at[0], 0.1)
         for first, sixth in zip(sent_at, sent_at[5:]):
             self.assertGreater(sixth - first, 1.0)
+
+
+class TimeLimitTest(unittest.TestCase):
+    """The time limit counts for the whole request."""
+
+    def test_slow_request(self):
+        """Every single byte arrives in time, but all of them together don't."""
+        server, client = socket.socketpair()
+        with server, client:
+
+            def send_slowly():
+                with contextlib.suppress(OSError):
+                    for _ in range(40):
+                        client.sendall(b"x")
+                        time.sleep(0.05)
+
+            thread = threading.Thread(target=send_slowly)
+            thread.start()
+            started_at = time.monotonic()
+            with self.assertRaises(socket.timeout):
+                io.BufferedReader(_TimedReader(server, 0.4)).read(1000)
+            self.assertLess(time.monotonic() - started_at, 1.5)
+            server.close()
+            thread.join()
 
 
 class LimitTest(unittest.TestCase):

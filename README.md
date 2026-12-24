@@ -2,7 +2,7 @@
 
 Lets your AI work with your Hack'n'Plan projects. It speaks the Model Context Protocol (MCP), an open standard, so you can use Claude, Mistral, Perplexity, Codex, Gemini CLI and others, even several at once. [Which AIs work](#which-ais-work) has the details, including why ChatGPT's website can't connect yet.
 
-The server runs on your own Linux server and sleeps when nobody needs it. This is version 1.5.0 ([what changed](CHANGELOG.md)).
+The server runs on your own Linux server and sleeps when nobody needs it. This is version 1.5.1 ([what changed](CHANGELOG.md)).
 
 ## Quick start (Ubuntu and Debian)
 
@@ -30,6 +30,8 @@ sudo python3 /opt/hacknplan-mcp/server.py webserver nginx | sudo tee /etc/nginx/
 sudo nginx -t && sudo systemctl reload nginx
 sudo certbot --nginx -d mcp.your-domain.de
 ```
+
+Don't skip certbot. Without a certificate, others could read your secret key on its way.
 
 **4. Add it to your AI** as a custom connector (or "MCP server") with the address `https://mcp.your-domain.de/mcp`. [Where to find that in your AI](#5-add-it-to-your-ai). This shows the secret key it asks for:
 
@@ -162,6 +164,8 @@ sudo certbot --apache -d mcp.your-domain.de
 
 If a firewall is active, open ports 80 and 443.
 
+With nginx and Apache, certbot switches on the encryption. Without it, your secret key and your projects travel in plain text, so only connect an AI when the test below works with `https://`.
+
 Test it from any computer. **401 is the right answer here**, because the secret key is missing:
 
 ```
@@ -253,6 +257,7 @@ If you allow or forbid whole areas under `[permissions]`, start a new chat so th
 - **Undo.** The server remembers its last 200 changes. Ask your AI to take one back. If somebody changed the same thing since, it's left alone. A new story or design element isn't removed while it contains something that was added later, and a new tag isn't removed while tasks use it. With `delete = no`, new tasks, boards and so on stay in place, because removing them would mean deleting. Use `delete = undo` to allow that.
 - **Typos do no harm.** All names are checked before the first change is made.
 - **Two locks, and a third if you want:** the server wants your secret key, and it runs as its own user that can only write its undo log. You can also [only let certain addresses in](#optional-only-let-certain-addresses-in).
+- **Strangers can't block the server.** The key is checked before the rest of a request is read, and every request has a time limit. Refused requests are in the log, with their address.
 - **One key for all.** Every AI that has the secret key can do the same, and the undo log doesn't show which AI has made a change.
 - **Your key goes nowhere else.** The server only talks to Hack'n'Plan. Attachments are downloaded from the address that Hack'n'Plan gives for them. If that is another server, it doesn't get your key.
 - **Harmful attachments can't stop the server.** Word, Excel, PowerPoint and OpenDocument files are read by a separate program that may use 150 MB of memory and 60 seconds. Files with impossible columns or a DOCTYPE, which such attacks rely on, are refused.
@@ -359,6 +364,7 @@ sudo journalctl -u hacknplan-mcp -n 30
 | What you see | What to do |
 | --- | --- |
 | The AI can't connect, 401 | The secret key in your AI is different from the one in `config.ini`, or it isn't sent at all. Remove the connector and add it again. |
+| `Refused ... wrong key` in the log | Somebody has called the server with a wrong key. If it wasn't your AI, you don't have to do anything: the key is too long to guess. |
 | The AI wants to sign in with OAuth | This server has no OAuth. Look for "API key", "bearer token" or "request header" instead. If there is none, this AI can't connect yet. |
 | 403 in the web server's log | `allowed_ips` in `config.ini` doesn't contain the address of your AI, or its addresses have changed. Correct it or use `all`, then run step 4 again. |
 | 502 or 504 | The server doesn't start. Run `install.sh` again, it tests everything. |
