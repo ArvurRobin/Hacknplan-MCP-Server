@@ -42,7 +42,7 @@ class ItemRestorer:
         self._project = project
         self._kind = snapshot["deleted_item"]
         self._snapshot = snapshot
-        self._new_ids = project.undo_log.read_new_ids(project.id)
+        self._new_ids = project.undo_log.read_new_ids(project.id, snapshot)
         self._problems: list[str] = []
 
     def restore(self) -> str:
@@ -113,9 +113,13 @@ class ItemRestorer:
         return fields
 
     def _current_id(self, kind: str, item_id: int) -> int:
-        """Return the id of an item that may have been deleted and created again."""
-        while f"{kind} {item_id}" in self._new_ids:
-            item_id = self._new_ids[f"{kind} {item_id}"]
+        """Return the id of an item that may have been deleted and created again.
+
+        This can have happened several times, so the new ids are followed in order.
+        """
+        for old_item, new_id in self._new_ids:
+            if old_item == f"{kind} {item_id}":
+                item_id = new_id
         return item_id
 
     def _try(self, part: str, restore: Callable, *arguments: object) -> None:

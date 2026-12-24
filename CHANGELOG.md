@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.7.4 (2026-12-24)
+
+Please skip 1.7.3 and install this version. `config.ini` doesn't need any changes.
+
+### Fixed
+
+- **The server could hang** after a milestone and its board were deleted and brought back. Hack'n'Plan gives a new milestone the id of a deleted one, and version 1.7.3 went around in circles then.
+
 ## 1.7.3 (2026-12-24)
 
 Deleting was tested with the real Hack'n'Plan. `config.ini` doesn't need any changes.
