@@ -67,6 +67,7 @@ Your AI needs two things: it can use MCP servers over the internet ("remote" or 
 | `server.py` | Starts the program. |
 | `hacknplan_mcp/` | The program. Python 3.8 or newer, no extra packages needed. See [Reading the code](#reading-the-code). |
 | `CHANGELOG.md` | What changed in each version. |
+| `LICENSE` | The MIT license. |
 | `tests/` | Automatic tests. The server doesn't need them. |
 | `pyproject.toml` | Settings for the tools that check the style of the code. The server doesn't need them. |
 
@@ -364,3 +365,7 @@ sudo journalctl -u hacknplan-mcp -n 30
 | "Hack'n'Plan refused this" | The Hack'n'Plan key is missing a box from step 1. Create a new one. |
 | The AI can't see an image | Try a smaller number for `largest_image_kb` in `config.ini`. |
 | `status=226/NAMESPACE` in the log | Your vServer doesn't support the sandbox: `sudo bash /opt/hacknplan-mcp/install.sh --no-sandbox` |
+
+## License
+
+This project is under the [MIT license](LICENSE). You may use, change and share it, also commercially, as long as you keep the copyright and license notice. There is no warranty.
