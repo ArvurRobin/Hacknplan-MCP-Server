@@ -115,6 +115,12 @@ class ListTest(SettingsToolTest):
                 self.run_tool("undo_change")
                 self.assertNotIn(entry, self.api.lists[name])
 
+    def test_rename_type(self):
+        self.save("design_element_type", {"entry": "Object", "name": "Thing"})
+        self.assertEqual(self.api.lists["designelementtypes"][0]["name"], "Thing")
+        self.run_tool("undo_change")
+        self.assertEqual(self.api.lists["designelementtypes"][0]["name"], "Object")
+
     def test_new_type_in_use_stays(self):
         self.save("design_element_type", {"name": "Weapon"})
         type_id = self.api.lists["designelementtypes"][-1]["designElementTypeId"]

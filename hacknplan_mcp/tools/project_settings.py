@@ -133,15 +133,21 @@ def _translate(project: Project, kind: str, request: dict) -> dict:
 
 
 def _find_status(project: Project, wanted: str) -> str:
-    """Return a status the way Hack'n'Plan writes it.
-
-    The API reference doesn't list them. But every project has a stage with each status.
-    """
-    known = {str(stage.get("status")): None for stage in project.entries("stage")}
+    """Return a status the way Hack'n'Plan writes it."""
+    known = _known_statuses(project)
     for status in known:
         if normalize(status) == normalize(wanted):
             return status
     raise InvalidInputError(f"There is no status '{wanted}'. Known: {', '.join(known)}")
+
+
+def _known_statuses(project: Project) -> list[str]:
+    """Return every status that a stage can have.
+
+    The API reference doesn't list them. But every project has a stage with each status.
+    """
+    statuses = [str(stage.get("status")) for stage in project.entries("stage")]
+    return list(dict.fromkeys(statuses))
 
 
 def _check_is_complete(project: Project, plan: EntryPlan) -> None:
@@ -149,7 +155,8 @@ def _check_is_complete(project: Project, plan: EntryPlan) -> None:
     if plan.kind != "stage" or plan.item is not None:
         return
     if "status" not in plan.fields:
-        _find_status(project, "")  # explains which ones there are
+        known = ", ".join(_known_statuses(project))
+        raise InvalidInputError(f"A new stage needs a 'status'. Known: {known}")
     plan.fields.setdefault("isUnblocker", is_closed_stage(plan.fields))
 
 

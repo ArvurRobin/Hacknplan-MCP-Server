@@ -77,15 +77,18 @@ def upload_attachment(
     item_id = id_of_item(kind, item)
     path = item_path(project, kind, item_id, "attachments")
     old_ids = {e["attachmentId"] for e in read_attachments(project, kind, item_id)}
-    text = f"Attached {name} ({format_size(len(data))}) to {item_label(kind, item)}"
     with ChangeSet(project) as change:
         project.api.upload(path, name, file_type, data)
-        undo_steps = [
-            {"call": "DELETE", "path": f"{path}/{entry['attachmentId']}"}
-            for entry in read_attachments(project, kind, item_id)
-            if entry["attachmentId"] not in old_ids and entry["file"]["name"] == name
-        ]
-        change.record(f"{kind} {item_id}", text, *undo_steps[:1])
+        undo_steps = []
+        attachments = read_attachments(project, kind, item_id)
+        added = [e for e in attachments if e["attachmentId"] not in old_ids]
+        if len(added) == 1:  # otherwise somebody else has attached one just now
+            # If the project has a file with this name already, the new one gets a number
+            name = added[0]["file"]["name"]
+            address = f"{path}/{added[0]['attachmentId']}"
+            undo_steps = [{"call": "DELETE", "path": address}]
+        text = f"Attached {name} ({format_size(len(data))}) to {item_label(kind, item)}"
+        change.record(f"{kind} {item_id}", text, *undo_steps)
     return change.report(text)
 
 

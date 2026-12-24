@@ -119,7 +119,8 @@ class UploadTest(ToolTest):
 
     def test_upload_and_undo(self):
         self.api.attach({"name": "notes.md"})
-        self.upload("notes.md", text="Größe")
+        answer = self.upload("notes.md", text="Größe")
+        self.assertIn("Attached notes(1).md", answer)
         self.assertEqual(len(self.api.attachments), 2)
         self.run_tool("undo_change")
         self.assertEqual(len(self.api.attachments), 1)

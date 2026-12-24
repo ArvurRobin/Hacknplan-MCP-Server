@@ -100,7 +100,14 @@ class FakeHackNPlan(HackNPlanApi):
         return _decode_answer(status, json.dumps(answer).encode())
 
     def upload(self, path: str, name: str, file_type: str, data: bytes):
-        """Attach a file. The answer isn't used."""
+        """Attach a file. If its name is taken, it gets a number, like in Hack'n'Plan.
+
+        The answer isn't used.
+        """
+        names = [entry["file"]["name"] for entry in self.attachments]
+        if name in names:
+            stem, dot, ending = name.rpartition(".")
+            name = f"{stem}({names.count(name)}){dot}{ending}"
         file = {"name": name, "size": len(data) // 1024, "url": file_type}
         self.attach(file)
 
@@ -214,6 +221,8 @@ class FakeHackNPlan(HackNPlanApi):
         if method == "DELETE":
             entries.remove(entry)
             return 200, None
+        if name == "designelementtypes" and method == "PATCH":
+            return 405, None
         if body.get("isDefault"):
             for other in entries:
                 other["isDefault"] = False
