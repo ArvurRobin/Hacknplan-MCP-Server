@@ -6,8 +6,9 @@ Version 1.7.0 was tested with the real Hack'n'Plan. That showed some mistakes. `
 
 ### Fixed
 
-- **Searching by closing date** found nothing, because Hack'n'Plan doesn't store when a task was closed. Now the last change of a closed task counts instead.
+- **Searching by closing date** found nothing, because Hack'n'Plan leaves that date empty. Now the last change of a closed task counts instead.
 - **The whole design model as one text** only had the descriptions of the elements at the top.
+- **If a name is already taken,** the message no longer gives advice that only fits some of the tools.
 
 ## 1.7.0 (2026-12-24)
 

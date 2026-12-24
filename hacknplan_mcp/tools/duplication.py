@@ -121,8 +121,8 @@ def duplicate_design_element(
 ) -> str:
     """Copy a design element with everything inside of it.
 
-    Copied tasks are on the same boards as the originals and start in the first stage.
-    Comments, logged time and attachments aren't copied.
+    Copied tasks are on the same boards as the originals, with the same dates, and start
+    in the first stage. Comments, logged time and attachments aren't copied.
     """
     element_id = find_design_element(project, element)
     branch = project.design_branch(element_id)
