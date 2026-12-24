@@ -15,21 +15,21 @@ from hacknplan_mcp.text import format_date, join_parts, labeled
 from hacknplan_mcp.tools.attachments import describe_attachments
 from hacknplan_mcp.tools.comments import describe_comments
 from hacknplan_mcp.tools.registry import Tool
-from hacknplan_mcp.tools.task_fields import read_dependencies
 from hacknplan_mcp.tools.task_filter import (
     FILTER_INPUTS,
+    MAX_CHECKED_DEPENDENCIES,
     MAX_SEARCHED_TASKS,
     NEWEST_FIRST,
     TaskFilter,
     closing_date,
     estimate,
+    find_waiting_tasks,
     last_change,
 )
 from hacknplan_mcp.tools.time_tracking import describe_time_entries
 from hacknplan_mcp.type_hints import Any
 
 MAX_TASKS_OF_A_STORY = 200
-MAX_CHECKED_DEPENDENCIES = 200  # each task with dependencies takes a request
 
 # Names for the AI -> names that the API uses
 SORT_FIELDS = {
@@ -116,7 +116,7 @@ def get_tasks(project: Project, ids: list[int], find_blocked: bool = False) -> s
     That is the description, subtasks, dependencies, comments, logged time and
     attachments.
     """
-    waiting_tasks = _find_waiting_tasks(project, ids) if find_blocked else {}
+    waiting_tasks = _describe_waiting_tasks(project, ids) if find_blocked else {}
     descriptions = []
     for task_id in ids:
         try:
@@ -131,23 +131,15 @@ def get_tasks(project: Project, ids: list[int], find_blocked: bool = False) -> s
     return "\n\n---\n\n".join(descriptions)
 
 
-def _find_waiting_tasks(project: Project, ids: list[int]) -> dict[int, list[str]]:
-    """Return for each of these tasks which other tasks depend on it.
-
-    Hack'n'Plan only answers the opposite question, so every task with dependencies has
-    to be asked.
-    """
-    waiting_tasks: dict[int, list[str]] = {task_id: [] for task_id in ids}
-    tasks = (t for t in project.tasks(MAX_SEARCHED_TASKS) if t.get("hasDependencies"))
-    for task in itertools.islice(tasks, MAX_CHECKED_DEPENDENCIES):
-        for required_id in read_dependencies(project, task):
-            if required_id in waiting_tasks:
-                waiting_tasks[required_id].append(describe_task(project, task))
-    if next(tasks, None):
-        note = f"(only {MAX_CHECKED_DEPENDENCIES} tasks with dependencies were checked)"
-        for lines in waiting_tasks.values():
-            lines.append(note)
-    return waiting_tasks
+def _describe_waiting_tasks(project: Project, ids: list[int]) -> dict[int, list[str]]:
+    """Describe for each of these tasks which other tasks depend on it."""
+    waiting_tasks, is_complete = find_waiting_tasks(project, ids)
+    note = f"(only {MAX_CHECKED_DEPENDENCIES} tasks with dependencies were checked)"
+    return {
+        task_id: [describe_task(project, task) for task in tasks]
+        + ([] if is_complete else [note])
+        for task_id, tasks in waiting_tasks.items()
+    }
 
 
 def _card_position(project: Project) -> Callable[[dict], tuple[int, int]]:

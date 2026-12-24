@@ -82,6 +82,7 @@ class FakeHackNPlan(HackNPlanApi):
             r"workitems/(\d+)/dependencies(?:/(\d+))?": self._answer_dependencies,
             r"\w+/\d+/attachments(?:/(\d+))?": self._answer_attachments,
             r"(\w+/\d+/(?:comments|worklogs))(?:/(\d+))?": self._answer_entries,
+            r"boards/default": self._answer_default_board,
             r"boards(?:/(\d+)(/closure)?)?": self._answer_boards,
             f"({'|'.join(self.lists)})(?:/(\\d+))?": self._answer_lists,
             r"users/(\d+)": self._answer_members,
@@ -147,6 +148,17 @@ class FakeHackNPlan(HackNPlanApi):
             for number, name in enumerate(titles, start=1)
         ]
         return task_id
+
+    def add_board(self, name: str, **fields) -> int:
+        """Put a board into the project."""
+        board_id = self._new_id() + 100  # the first ones exist from the beginning
+        self.boards[board_id] = {
+            "boardId": board_id,
+            "name": name,
+            "milestoneId": None,
+            **fields,
+        }
+        return board_id
 
     def add_element(self, name: str, **fields) -> int:
         """Put a design element into the project."""
@@ -297,14 +309,19 @@ class FakeHackNPlan(HackNPlanApi):
             required_ids.remove(int(required_id))
         return 200, None
 
+    def _answer_default_board(self, method, body) -> tuple:
+        """Choose another default board."""
+        assert method == "POST"
+        for board_id, board in self.boards.items():
+            board["isDefault"] = board_id == body
+        return 200, None
+
     def _answer_boards(self, method, board_id, closure, body) -> tuple:
         """Answer requests about boards. Their tasks stay when a board is deleted."""
         if board_id is None and method == "GET":
             return 200, list(self.boards.values())
         if board_id is None:
-            new_id = self._new_id()
-            self.boards[new_id] = {"boardId": new_id, "milestoneId": None, **body}
-            return 201, self.boards[new_id]
+            return 201, self.boards[self.add_board(**body)]
         board = self.boards.get(int(board_id))
         if board is None:
             return 404, None
@@ -313,6 +330,8 @@ class FakeHackNPlan(HackNPlanApi):
             board["closingDate"] = DATE if method == "POST" else None
         elif method == "DELETE":
             del self.boards[int(board_id)]
+            # Whichever board was deleted, the first one is the default board now
+            self._answer_default_board("POST", next(iter(self.boards), None))
         elif method != "GET":
             board.update(body)
         return 200, board
@@ -394,7 +413,7 @@ class FakeHackNPlan(HackNPlanApi):
             offset = int(query.get("offset", 0))
             return 200, tasks[offset : offset + int(query.get("limit", 20))]
         if task_id is None:
-            return 200, self._show_task(self.add_task(**self._with_place(body)))
+            return self._create_task(body)
         task_id = int(task_id)
         if task_id not in self.tasks:
             return 404, None
@@ -402,9 +421,19 @@ class FakeHackNPlan(HackNPlanApi):
             for key in [k for k, t in self.tasks.items() if t["parentId"] == task_id]:
                 del self.tasks[key]
             del self.tasks[task_id]
+            for task in self.tasks.values():
+                if task_id in task.get("dependencyIds", []):
+                    task["dependencyIds"].remove(task_id)
         elif method != "GET":
             return self._change_task(task_id, body)
         return 200, self._show_task(task_id) if method == "GET" else None
+
+    def _create_task(self, body: dict) -> tuple:
+        """The board and the story of a new task have to exist."""
+        for field, items in (("parentId", self.tasks), ("boardId", self.boards)):
+            if body.get(field) and body[field] not in items:
+                return 400, {"message": f"{field} does not exist."}
+        return 200, self._show_task(self.add_task(**self._with_place(body)))
 
     def _change_task(self, task_id: int, body: dict) -> tuple:
         """Stories need a category, and converting one doesn't change it.
@@ -412,6 +441,10 @@ class FakeHackNPlan(HackNPlanApi):
         If the board or the design element of a story changes, its tasks follow.
         """
         task = self.tasks[task_id]
+        if body.get("stageId", task["stageId"]) != task["stageId"]:
+            for required_id in task.get("dependencyIds", []):
+                if self.tasks[required_id]["stageId"] != len(STAGES):
+                    return 400, {"message": "The work item is blocked."}
         if body.get("categoryId", 0) is None:
             return 400, {"message": "The category does not exist."}
         if body.get("isStory") is False and task["isStory"]:
@@ -437,12 +470,17 @@ class FakeHackNPlan(HackNPlanApi):
         return {**body, **place}
 
     def _answer_elements(self, method, element_id, body) -> tuple:
-        """Without a description, changes are saved, but the answer is error 500."""
+        """Answer requests about design elements."""
         if element_id is None and method == "GET":
             return 200, self._show_elements_in(None)
         if element_id is None:
+            if body.get("parentId", 0) not in (0, *self.elements):
+                return 500, None
             return 200, self._show_element(self.add_element(**body))
-        element_id = int(element_id)
+        return self._answer_element(method, int(element_id), body)
+
+    def _answer_element(self, method, element_id, body) -> tuple:
+        """Without a description, changes are saved, but the answer is error 500."""
         if element_id not in self.elements:
             return 404, None
         element = self.elements[element_id]

@@ -6,7 +6,7 @@ from hacknplan_mcp.changes import ChangeSet
 from hacknplan_mcp.errors import InvalidInputError
 from hacknplan_mcp.items import ITEM_KINDS, id_of_item, item_label, item_path
 from hacknplan_mcp.project import Project
-from hacknplan_mcp.rendering import author_and_date, author_of
+from hacknplan_mcp.rendering import author_and_date, author_of, signed
 from hacknplan_mcp.schema import integer, string
 from hacknplan_mcp.tools.inputs import TARGET_INPUTS, find_target
 from hacknplan_mcp.tools.registry import Tool
@@ -104,7 +104,7 @@ def repeat_comment(comment: dict) -> list[str]:
     New comments always belong to the owner of the API key and get today's date. So the
     text mentions who wrote it and when. With that it can be too long for one comment.
     """
-    text = f"({author_and_date(comment)}) {comment['text']}"
+    text = signed(comment, comment["text"])
     return [
         text[start : start + MAX_COMMENT_LENGTH]
         for start in range(0, len(text), MAX_COMMENT_LENGTH)

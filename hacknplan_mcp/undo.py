@@ -19,7 +19,7 @@ code that makes the change:
     project_texts     put the old texts back                 (tools/project_settings.py)
     role_access       give a role its old rights back        (tools/roles.py)
     member_role       give a member the old role back        (tools/roles.py)
-    deleted_item      create the item again                  (tools/deletion.py)
+    deleted_item      create the item again                  (tools/restoring.py)
 
 Steps of older versions stay in the log, so their keys must not be renamed.
 """

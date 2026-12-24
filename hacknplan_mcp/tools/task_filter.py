@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import itertools
 from collections.abc import Callable, Iterator
 
 from hacknplan_mcp.project import Project
@@ -14,10 +15,11 @@ from hacknplan_mcp.tools.inputs import (
     DESIGN_ELEMENT,
     find_design_element,
 )
-from hacknplan_mcp.tools.task_fields import translate_value
+from hacknplan_mcp.tools.task_fields import read_dependencies, translate_value
 
 MAX_SEARCHED_TASKS = 2000
 MAX_TASKS_WITH_TAG = 10_000
+MAX_CHECKED_DEPENDENCIES = 200  # each task with dependencies takes a request
 
 # Where tasks can be. Several tools use these filters.
 PLACE_INPUTS = {
@@ -179,6 +181,24 @@ def tasks_with_tag(project: Project, tag_id: int) -> list[int]:
     """Return the numbers of all tasks with a tag. Hack'n'Plan can't search for it."""
     tasks = project.tasks(MAX_TASKS_WITH_TAG)
     return [task["workItemId"] for task in tasks if _has_tag(task, tag_id)]
+
+
+def find_waiting_tasks(
+    project: Project, ids: list[int]
+) -> tuple[dict[int, list[dict]], bool]:
+    """Return for each of these tasks which others depend on it, and if that's all.
+
+    Hack'n'Plan only answers the opposite question, so every task with dependencies has
+    to be asked.
+    """
+    waiting_tasks: dict[int, list[dict]] = {task_id: [] for task_id in ids}
+    tasks = (t for t in project.tasks(MAX_SEARCHED_TASKS) if t.get("hasDependencies"))
+    for task in itertools.islice(tasks, MAX_CHECKED_DEPENDENCIES):
+        for required_id in read_dependencies(project, task):
+            if required_id in waiting_tasks:
+                waiting_tasks[required_id].append(task)
+    is_complete = next(tasks, None) is None
+    return waiting_tasks, is_complete
 
 
 def _has_tag(task: dict, tag_id: int) -> bool:

@@ -8,6 +8,10 @@ number. Lines are only added, so a crash or a power cut can't damage the older o
      "steps": [{"set": "task", "id": 17, "old": {...}, "new": {...}}]}
     {"n": 12, "undone": true}
 
+When a deleted item is created again, it gets a new id. A line of its own remembers it:
+
+    {"n": 12, "project": 1, "item": "board 5", "new_id": 9}
+
 "steps" has to be done to take the change back. The first key of a step names its type,
 and undo.py knows what to do with it.
 
@@ -43,8 +47,8 @@ class RecordedChange:
 
     def add_line(self, line: dict) -> None:
         """Take over one line of the log, but not its steps (see read_entries)."""
-        if line.get("undone"):
-            self.is_undone = True
+        if "steps" not in line:
+            self.is_undone = self.is_undone or "undone" in line
             return
         self.timestamp = line["time"]
         self.project_id = line["project"]
@@ -73,7 +77,18 @@ class UndoLog:
     def read_entries(self, number: int) -> list[dict]:
         """Return the entries of one change with the steps that take it back."""
         lines = (line for line in self._read_lines() if line["n"] == number)
-        return [line for line in lines if not line.get("undone")]
+        return [line for line in lines if "steps" in line]
+
+    def read_new_ids(self, project_id: int) -> dict[str, int]:
+        """Return the new ids of items that were deleted and created again.
+
+        The keys are the old items, for example 'board 5'.
+        """
+        return {
+            line["item"]: line["new_id"]
+            for line in self._read_lines()
+            if "new_id" in line and line["project"] == project_id
+        }
 
     def prepare(self) -> None:
         """Make sure that the log can be written, before anything is changed."""
@@ -113,6 +128,12 @@ class UndoLog:
     def mark_undone(self, number: int) -> None:
         """Remember that a change was taken back."""
         self._write({"n": number, "undone": True})
+
+    def remember_new_id(self, project_id: int, old_item: str, new_id: int) -> None:
+        """Remember that a deleted item exists again, for example 'board 5' as 9."""
+        self.prepare()
+        line = {"n": self._newest_number, "project": project_id, "item": old_item}
+        self._write({**line, "new_id": new_id})
 
     def _read_lines(self) -> Iterator[dict]:
         """Read the log line by line, without the damaged ones."""
@@ -164,4 +185,5 @@ def _parse_line(row: str) -> dict | None:
     if not isinstance(line, dict) or not isinstance(line.get("n"), int):
         return None
     has_all_fields = all(key in line for key in ("time", "project", "steps"))
-    return line if line.get("undone") or has_all_fields else None
+    is_note = "undone" in line or "new_id" in line
+    return line if is_note or has_all_fields else None

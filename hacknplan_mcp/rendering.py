@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from collections.abc import Sequence
 
 from hacknplan_mcp.project import Project
@@ -64,6 +65,17 @@ def author_of(entry: dict) -> dict:
     """
     author = entry.get("user") or {}
     return author.get("user") or author
+
+
+def signed(entry: dict, text: str) -> str:
+    """Put author and date in front of a text that has to be written again.
+
+    Hack'n'Plan files it under another name and date. A text that was already written
+    again before keeps its first author.
+    """
+    if re.match(r"\([^()]+, \d{4}-\d\d-\d\d\)( |$)", text):
+        return text
+    return f"({author_and_date(entry)}) {text}".rstrip()
 
 
 def author_and_date(entry: dict) -> str:

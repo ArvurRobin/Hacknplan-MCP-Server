@@ -16,6 +16,7 @@ from hacknplan_mcp.tools import (  # noqa: F401 (they are used through the list)
     planning,
     project_creation,
     project_settings,
+    restoring,
     roles,
     tags,
     task_creation,
