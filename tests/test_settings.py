@@ -61,6 +61,19 @@ class SectionNameTest(SettingsTest):
             self.read(more="[claude]\nsecret_kei = 1")
 
 
+class TimezoneTest(SettingsTest):
+    """Linux only has time zones in one folder."""
+
+    def test_only_time_zones(self):
+        for timezone in ("Europe/Berlin", "UTC", "Etc/GMT+1"):
+            with self.subTest(timezone):
+                settings = self.read(more=f"timezone = {timezone}")
+                self.assertEqual(settings.timezone, timezone)
+        for timezone in ("/etc/passwd", "../../../etc/passwd", "Europe/Nowhere"):
+            with self.subTest(timezone), self.assertRaises(SettingsError):
+                self.read(more=f"timezone = {timezone}")
+
+
 class WebserverTest(SettingsTest):
     """Who gets through to the server."""
 

@@ -13,6 +13,10 @@ python3 server.py                   run the server (systemd does this for you)
 python3 server.py check             test config.ini and the connection
 python3 server.py webserver nginx   print the settings for nginx, apache or caddy"""
 
+CERTIFICATE_HINT = """
+Important: run certbot next (README.md, step 4). Until then there is no encryption, and
+everybody on the way could read your secret key. Don't connect an AI before that."""
+
 
 def main(arguments: list[str]) -> int:
     """Run a command and return the exit code."""
@@ -54,6 +58,9 @@ def _print_webserver_config(webserver: str) -> None:
     from hacknplan_mcp.webserver_config import create_webserver_config
 
     print(create_webserver_config(Settings(CONFIG_FILE), webserver))
+    if webserver != "caddy":  # Caddy gets its certificate by itself
+        # Not part of the settings, so it goes to the screen and not into the file
+        print(CERTIFICATE_HINT, file=sys.stderr)
 
 
 def _check() -> None:

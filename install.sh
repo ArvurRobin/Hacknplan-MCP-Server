@@ -182,6 +182,7 @@ except OSError as error:
 EOF
 then
     echo "The server wakes up and answers. Next: step 4 in $FOLDER/README.md"
+    echo "Only connect an AI through https://. Without a certificate, others could read your secret key."
 else
     journalctl -u $NAME -n 8 --no-pager 2>/dev/null || true
     fail "the server doesn't start. If the lines above say NAMESPACE or SECCOMP, run:  sudo bash $FOLDER/install.sh --no-sandbox"

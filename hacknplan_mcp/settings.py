@@ -160,7 +160,7 @@ class Settings:
     def _checked_timezone(self) -> str:
         """Return the time zone. Linux would silently use UTC for an unknown one."""
         timezone = self._text("server", "timezone", "UTC")
-        looks_valid = re.fullmatch(r"[A-Za-z0-9_+/-]+", timezone)
+        looks_valid = re.fullmatch(r"[A-Za-z0-9_+-][A-Za-z0-9_+/-]*", timezone)
         can_be_looked_up = os.path.isdir(ZONEINFO_FOLDER)
         exists = os.path.isfile(os.path.join(ZONEINFO_FOLDER, timezone))
         if not looks_valid or (can_be_looked_up and not exists):
