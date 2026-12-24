@@ -55,6 +55,33 @@ class RestoringTest(DeletingTest):
         self.assertEqual(self.newest(self.api.tasks)["boardId"], max(self.api.boards))
         self.assertGreater(max(self.api.boards), board)
 
+    def test_board_and_its_milestone(self):
+        """Hack'n'Plan gives a new milestone the id of a deleted one."""
+        self.run_tool("save_milestone", name="Alpha")
+        self.run_tool("save_board", name="Demo", milestone="Alpha")
+        for _ in range(2):  # the second time, the log has several new ids
+            self.delete("board", max(self.api.boards))
+            self.delete("milestone", 1)
+            self.undo(2)
+            self.assertEqual(self.api.milestones[1]["name"], "Alpha")
+            self.assertEqual(self.newest(self.api.boards)["milestoneId"], 1)
+
+    def test_id_belongs_to_another_milestone_now(self):
+        self.run_tool("save_milestone", name="Alpha")
+        self.run_tool("save_board", name="Demo", milestone="Alpha")
+        self.delete("board", max(self.api.boards))
+        self.delete("milestone", 1)
+        self.run_tool("save_milestone", name="Beta")
+        self.run_tool("undo_change", change=4)  # Alpha has the id 2 from now on
+        self.run_tool("undo_change", change=3)
+        self.assertEqual(self.newest(self.api.boards)["milestoneId"], 2)
+
+        # What was put into Beta after that has nothing to do with Alpha
+        self.run_tool("save_board", name="Trailer", milestone="Beta")
+        self.delete("board", max(self.api.boards))
+        self.undo()
+        self.assertEqual(self.newest(self.api.boards)["milestoneId"], 1)
+
     def test_task_and_its_story(self):
         story = self.api.add_task("Story", isStory=True, categoryId=1)
         task = self.api.add_task("Task", parentId=story)

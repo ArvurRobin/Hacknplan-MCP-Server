@@ -2,7 +2,7 @@
 
 Lets your AI work with your Hack'n'Plan projects. It speaks the Model Context Protocol (MCP), an open standard, so you can use Claude, Mistral, Perplexity, Codex, Gemini CLI and others, even several at once. [Which AIs work](#which-ais-work) has the details, including why ChatGPT's website can't connect yet.
 
-The server runs on your own Linux server and sleeps when nobody needs it. This is version 1.7.3 ([what changed](CHANGELOG.md)).
+The server runs on your own Linux server and sleeps when nobody needs it. This is version 1.7.4 ([what changed](CHANGELOG.md)).
 
 ## Quick start (Ubuntu and Debian)
 

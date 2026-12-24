@@ -21,6 +21,7 @@ secret_key = only-for-tests-xxxxxxxxxxxxxxxxxxxx
 [permissions]
 tasks = write
 boards = write
+milestones = write
 design_model = write
 delete = undo
 """

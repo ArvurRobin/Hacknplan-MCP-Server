@@ -21,6 +21,7 @@ that is taken back needs them, so the steps of all others are forgotten right aw
 
 from __future__ import annotations
 
+import itertools
 import json
 import os
 import time
@@ -79,16 +80,20 @@ class UndoLog:
         lines = (line for line in self._read_lines() if line["n"] == number)
         return [line for line in lines if "steps" in line]
 
-    def read_new_ids(self, project_id: int) -> dict[str, int]:
-        """Return the new ids of items that were deleted and created again.
+    def read_new_ids(self, project_id: int, step: dict) -> list[tuple[str, int]]:
+        """Return which items got a new id since this step, for example ('board 5', 9).
 
-        The keys are the old items, for example 'board 5'.
+        The oldest one comes first. What happened before the step doesn't count, because
+        Hack'n'Plan uses some ids again: 'milestone 1' may have been another one then.
         """
-        return {
-            line["item"]: line["new_id"]
-            for line in self._read_lines()
+        lines_since_step = itertools.dropwhile(
+            lambda line: step not in line.get("steps", []), self._read_lines()
+        )
+        return [
+            (line["item"], line["new_id"])
+            for line in lines_since_step
             if "new_id" in line and line["project"] == project_id
-        }
+        ]
 
     def prepare(self) -> None:
         """Make sure that the log can be written, before anything is changed."""

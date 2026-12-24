@@ -70,6 +70,7 @@ class FakeHackNPlan(HackNPlanApi):
             for key in CATEGORIES
         ]
         self.sections = [_access(1, "Boards", True), _access(2, "Storage", False)]
+        self.milestones: dict[int, dict] = {}
         self.new_projects: list[dict] = []
         self.stubborn_moves = 0  # so many moves of subtasks end at the bottom
         self.saves_changes = True
@@ -82,6 +83,7 @@ class FakeHackNPlan(HackNPlanApi):
             r"workitems/(\d+)/dependencies(?:/(\d+))?": self._answer_dependencies,
             r"\w+/\d+/attachments(?:/(\d+))?": self._answer_attachments,
             r"(\w+/\d+/(?:comments|worklogs))(?:/(\d+))?": self._answer_entries,
+            r"milestones(?:/(\d+))?": self._answer_milestones,
             r"boards/default": self._answer_default_board,
             r"boards(?:/(\d+)(/closure)?)?": self._answer_boards,
             f"({'|'.join(self.lists)})(?:/(\\d+))?": self._answer_lists,
@@ -185,7 +187,6 @@ class FakeHackNPlan(HackNPlanApi):
         lists = {
             "/projects": [{"id": 1, "name": "Test", "costMetric": "hours"}],
             "users": self.members,
-            "milestones": [],
             "boards/1/metrics": self.metrics,
             "/projects/1": {"id": 1, "name": "Test", **self.project},
             "/users/me": {"id": 5, "username": "robin"},
@@ -321,6 +322,8 @@ class FakeHackNPlan(HackNPlanApi):
         if board_id is None and method == "GET":
             return 200, list(self.boards.values())
         if board_id is None:
+            if body.get("milestoneId") and body["milestoneId"] not in self.milestones:
+                return 400, {"message": "The milestone does not exist."}
             return 201, self.boards[self.add_board(**body)]
         board = self.boards.get(int(board_id))
         if board is None:
@@ -335,6 +338,23 @@ class FakeHackNPlan(HackNPlanApi):
         elif method != "GET":
             board.update(body)
         return 200, board
+
+    def _answer_milestones(self, method, milestone_id, body) -> tuple:
+        """Answer requests about milestones. The id of a deleted one is used again."""
+        if milestone_id is None and method == "GET":
+            return 200, list(self.milestones.values())
+        if milestone_id is None:
+            new_id = max(self.milestones, default=0) + 1
+            self.milestones[new_id] = {"milestoneId": new_id, **body}
+            return 201, self.milestones[new_id]
+        milestone = self.milestones.get(int(milestone_id))
+        if milestone is None:
+            return 404, None
+        if method == "DELETE":
+            del self.milestones[int(milestone_id)]
+        elif method != "GET":
+            milestone.update(body)
+        return 200, milestone
 
     def _answer_tags(self, method, tag_id, body) -> tuple:
         """There is no request for a single tag."""
