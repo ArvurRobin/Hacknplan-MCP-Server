@@ -6,7 +6,6 @@ import re
 
 from hacknplan_mcp.changes import ChangeSet
 from hacknplan_mcp.errors import InvalidInputError
-from hacknplan_mcp.items import read_item
 from hacknplan_mcp.project import Project
 from hacknplan_mcp.schema import array, record, string
 from hacknplan_mcp.text import summarize_changes
@@ -60,7 +59,9 @@ def _plan_tag(project: Project, request: dict) -> tuple[dict | None, dict]:
     """Return the existing tag, or None for a new one, and the fields to write."""
     item = None
     if request.get("tag", "").strip():
-        item = read_item(project, "tag", project.id_of("tag", request["tag"]))
+        # Hack'n'Plan only hands out the whole list, and save_tags has just read it
+        tag_id = project.id_of("tag", request["tag"])
+        item = next(tag for tag in project.entries("tag") if tag["tagId"] == tag_id)
     fields = {}
     if "name" in request or item is None:
         fields["name"] = request.get("name", "").strip()

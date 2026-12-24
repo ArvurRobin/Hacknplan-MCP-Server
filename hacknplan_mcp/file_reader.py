@@ -25,6 +25,7 @@ UNICODE_MARKS = {
 # Bytes that never appear in a text: all control characters except tabs, line breaks,
 # form feeds and the one that starts colors in log files
 BINARY_BYTES = bytes(set(range(32)) - {9, 10, 12, 13, 27})
+BLOCK_SIZE = 64 * 1024  # bytes
 
 
 def read_text(data: bytes) -> str | None:
@@ -37,12 +38,25 @@ def read_text(data: bytes) -> str | None:
     for mark, encoding in UNICODE_MARKS.items():
         if data.startswith(mark):
             return data.decode(encoding, "replace")
-    if len(data.translate(None, BINARY_BYTES)) < len(data):
+    if _is_binary(data):
         return None
     try:
         return data.decode()
     except UnicodeDecodeError:
         return data.decode("cp1252", "replace")  # what older Windows programs write
+
+
+def _is_binary(data: bytes) -> bool:
+    """Return whether a file has bytes that never appear in a text.
+
+    Images and other binary files have one right at the beginning. So it's enough to
+    look at the first block, instead of copying the whole file.
+    """
+    for start in range(0, len(data), BLOCK_SIZE):
+        block = data[start : start + BLOCK_SIZE]
+        if len(block.translate(None, BINARY_BYTES)) < len(block):
+            return True
+    return False
 
 
 def read_image(data: bytes, max_bytes: int) -> Image:

@@ -2,7 +2,7 @@
 
 Lets your AI work with your Hack'n'Plan projects. It speaks the Model Context Protocol (MCP), an open standard, so you can use Claude, Mistral, Perplexity, Codex, Gemini CLI and others, even several at once. [Which AIs work](#which-ais-work) has the details, including why ChatGPT's website can't connect yet.
 
-The server runs on your own Linux server and sleeps when nobody needs it. This is version 1.5.1 ([what changed](CHANGELOG.md)).
+The server runs on your own Linux server and sleeps when nobody needs it. This is version 1.6.0 ([what changed](CHANGELOG.md)).
 
 ## Quick start (Ubuntu and Debian)
 
@@ -257,7 +257,7 @@ If you allow or forbid whole areas under `[permissions]`, start a new chat so th
 - **Undo.** The server remembers its last 200 changes. Ask your AI to take one back. If somebody changed the same thing since, it's left alone. A new story or design element isn't removed while it contains something that was added later, and a new tag isn't removed while tasks use it. With `delete = no`, new tasks, boards and so on stay in place, because removing them would mean deleting. Use `delete = undo` to allow that.
 - **Typos do no harm.** All names are checked before the first change is made.
 - **Two locks, and a third if you want:** the server wants your secret key, and it runs as its own user that can only write its undo log. You can also [only let certain addresses in](#optional-only-let-certain-addresses-in).
-- **Strangers can't block the server.** The key is checked before the rest of a request is read, and every request has a time limit. Refused requests are in the log, with their address.
+- **Strangers can't block the server or keep it awake.** The key is checked before the rest of a request is read, and every request has a time limit. Requests without the key don't delay its sleep. They are in the log, with their address.
 - **One key for all.** Every AI that has the secret key can do the same, and the undo log doesn't show which AI has made a change.
 - **Your key goes nowhere else.** The server only talks to Hack'n'Plan. Attachments are downloaded from the address that Hack'n'Plan gives for them. If that is another server, it doesn't get your key.
 - **Harmful attachments can't stop the server.** Word, Excel, PowerPoint and OpenDocument files are read by a separate program that may use 150 MB of memory and 60 seconds. Files with impossible columns or a DOCTYPE, which such attacks rely on, are refused.
@@ -344,13 +344,22 @@ pip install black ruff
 black . && ruff check .
 ```
 
-Some modules are only imported where they are needed, or avoided completely. A comment says so each time, because it keeps the server small and quick to start.
-
 Run the tests after every change. They need nothing but Python, take about 15 seconds and never contact Hack'n'Plan:
 
 ```
 python3 -m unittest
 ```
+
+### Why it needs so little
+
+The server should need as little memory and CPU time as possible. If you change the code, please keep these rules:
+
+- **Sleep when nobody needs it.** Only requests with the secret key count as use (`serve` in `http_server.py`).
+- **Load late.** Some modules are only imported where they are needed, or avoided completely. A comment says so each time. Encryption is the largest one, so it waits for the first request to Hack'n'Plan.
+- **Read bit by bit, forget early.** Long lists of tasks, the undo log and Office files are read in small parts, and only what the answer needs is kept.
+- **Let another program do the heavy work.** Images, PDF and Office files are converted outside of the server. When that program ends, its memory is free.
+- **Ask Hack'n'Plan as rarely as possible.** Names are remembered for five minutes (`cache.py`). A request costs more time than everything the server does with the answer.
+- **Measure before you optimize.** At rest, the server needs about 12.5 MB, and 9 MB of that is Python itself. Clever code would save hardly anything, so readable code wins.
 
 ## If something doesn't work
 

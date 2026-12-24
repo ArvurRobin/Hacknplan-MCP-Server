@@ -9,7 +9,6 @@ quiet minutes the program ends, and systemd waits for the next connection.
 
 from __future__ import annotations
 
-import contextlib
 import io
 import json
 import os
@@ -31,20 +30,27 @@ ENDPOINT = "/mcp"  # the path in the address that the AI knows
 MAX_REQUEST_SIZE = 1024 * 1024  # bytes
 REQUEST_TIMEOUT = 20  # seconds for the whole request, not for each part of it
 HANG_UP_TIMEOUT = 0.5  # seconds to wait for the rest of a request that was refused
+BLOCK_SIZE = 64 * 1024  # bytes of that rest that are read at once
 SYSTEMD_SOCKET = 3  # systemd always hands over the open port under this number
 LOCAL_ORIGIN = r"http://([^/]+\.)?(localhost|127\.0\.0\.1)(:\d+)?"
 
 
 def serve(application: Application) -> None:
-    """Answer requests until nothing has happened for a while."""
+    """Answer requests until the AI hasn't needed anything for a while.
+
+    Requests without the key don't count. Otherwise, strangers who try addresses all
+    over the internet could keep the server awake and in the memory all day.
+    """
     listener, was_woken_up = _open_port(application)
+    last_used_at = time.monotonic()
     while True:
         settings = application.settings
         minutes = settings.sleep_after_minutes if settings else DEFAULT_QUIET_MINUTES
-        can_sleep = was_woken_up and minutes > 0
-        listener.settimeout(minutes * 60 if can_sleep else None)
+        time_left = None  # wait forever
+        if was_woken_up and minutes > 0:
+            time_left = last_used_at + minutes * 60 - time.monotonic()
         try:
-            connection, _ = listener.accept()
+            connection = _next_connection(listener, time_left)
         except socket.timeout:
             log("Nothing to do, going to sleep.")
             return
@@ -52,9 +58,19 @@ def serve(application: Application) -> None:
             continue  # the other side hung up before it got an answer
         with connection:
             try:
-                _handle_connection(application, connection)
+                if _handle_connection(application, connection):
+                    last_used_at = time.monotonic()
             except OSError as error:
                 log(f"Lost a connection: {error or type(error).__name__}")
+
+
+def _next_connection(listener: socket.socket, time_left: float | None) -> socket.socket:
+    """Wait until somebody connects, or raise socket.timeout when the time is up."""
+    if time_left is not None and time_left <= 0:
+        raise socket.timeout
+    listener.settimeout(time_left)
+    connection, _ = listener.accept()
+    return connection
 
 
 def _open_port(application: Application) -> tuple[socket.socket, bool]:
@@ -96,8 +112,8 @@ class _TimedReader(io.RawIOBase):
         return self._connection.recv_into(buffer)
 
 
-def _handle_connection(application: Application, connection: socket.socket) -> None:
-    """Read a request and answer it.
+def _handle_connection(application: Application, connection: socket.socket) -> bool:
+    """Read a request and answer it. Return whether it was a request from the AI.
 
     The key is checked before the content is read. Otherwise, strangers could keep the
     server busy with a content that arrives slowly.
@@ -129,8 +145,8 @@ def _handle_connection(application: Application, connection: socket.socket) -> N
         # Hanging up now could destroy the answer while the other side is still sending
         connection.shutdown(socket.SHUT_WR)
         reader.allow(HANG_UP_TIMEOUT)
-        with contextlib.suppress(OSError):
-            stream.read(2 * MAX_REQUEST_SIZE)
+        _ignore_rest(stream)
+    return is_complete
 
 
 def _read_request_head(stream: io.BufferedReader) -> tuple[str, str, dict[str, str]]:
@@ -140,6 +156,17 @@ def _read_request_head(stream: io.BufferedReader) -> tuple[str, str, dict[str, s
         raise HttpError("the request isn't HTTP")
     method, path, _version = first_line
     return method, path, headers
+
+
+def _ignore_rest(stream: io.BufferedReader) -> None:
+    """Read what is still arriving, but not endlessly, and forget it immediately."""
+    block = bytearray(BLOCK_SIZE)
+    try:
+        for _ in range(2 * MAX_REQUEST_SIZE // BLOCK_SIZE):
+            if stream.readinto(block) < BLOCK_SIZE:
+                return  # that was all
+    except OSError:
+        return  # the other side has hung up, or the time is up
 
 
 def _answer(application: Application, headers: dict[str, str], body: bytes) -> Reply:
@@ -195,8 +222,9 @@ def _send_reply(connection: socket.socket, reply: Reply) -> None:
     body = b""
     headers = {"Connection": "close"}
     if reply.body is not None:
-        text = json.dumps(reply.body, ensure_ascii=False, separators=(",", ":"))
-        body = text.encode()
+        body = json.dumps(
+            reply.body, ensure_ascii=False, separators=(",", ":")
+        ).encode()
         headers["Content-Type"] = "application/json"
     if reply.status == 401:
         headers["WWW-Authenticate"] = 'Bearer realm="hacknplan"'

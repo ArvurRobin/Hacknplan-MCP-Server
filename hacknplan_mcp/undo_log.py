@@ -10,6 +10,9 @@ number. Lines are only added, so a crash or a power cut can't damage the older o
 
 "steps" has to be done to take the change back. The first key of a step names its type,
 and undo.py knows what to do with it.
+
+Steps contain old and new texts, so they are nearly all of the file. Only the change
+that is taken back needs them, so the steps of all others are forgotten right away.
 """
 
 from __future__ import annotations
@@ -28,7 +31,7 @@ SPARE_CHANGES = 50  # the log only gets shortened when it's this much too long
 
 
 class RecordedChange:
-    """One change from the log, with all of its steps."""
+    """One change from the log, with an entry for everything that was changed."""
 
     def __init__(self, change_number: int) -> None:
         """Start without entries. They are added line by line."""
@@ -39,13 +42,13 @@ class RecordedChange:
         self.is_undone = False
 
     def add_line(self, line: dict) -> None:
-        """Take over one line of the log."""
+        """Take over one line of the log, but not its steps (see read_entries)."""
         if line.get("undone"):
             self.is_undone = True
             return
         self.timestamp = line["time"]
         self.project_id = line["project"]
-        self.entries.append(line)
+        self.entries.append({**line, "steps": []})
 
 
 class UndoLog:
@@ -58,7 +61,7 @@ class UndoLog:
         self._newest_number: int | None = None
 
     def read_changes(self) -> list[RecordedChange]:
-        """Return all changes, the oldest one first."""
+        """Return all changes without their steps, the oldest one first."""
         changes: dict[int, RecordedChange] = {}
         for line in self._read_lines():
             number = line["n"]
@@ -66,6 +69,11 @@ class UndoLog:
                 changes[number] = RecordedChange(number)
             changes[number].add_line(line)
         return [change for _, change in sorted(changes.items()) if change.entries]
+
+    def read_entries(self, number: int) -> list[dict]:
+        """Return the entries of one change with the steps that take it back."""
+        lines = (line for line in self._read_lines() if line["n"] == number)
+        return [line for line in lines if not line.get("undone")]
 
     def prepare(self) -> None:
         """Make sure that the log can be written, before anything is changed."""
