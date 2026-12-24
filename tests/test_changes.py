@@ -330,7 +330,7 @@ class TagTest(ToolTest):
         self.assertNotIn("Castle", answer)
 
     def test_delete_and_undo(self):
-        self.context.settings.delete_mode = "yes"
+        self.allow("delete")
         tasks = [self.api.add_task(name, tagIds=[self.tag]) for name in "AB"]
         answer = self.run_tool("delete_item", kind="tag", item_id=self.tag)
         self.assertIn("tasks with it: 2", answer)

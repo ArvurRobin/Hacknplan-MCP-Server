@@ -1,6 +1,6 @@
 """Tools that change the project itself: its texts, stages, categories and so on.
 
-They are only offered with 'project_settings = write' in config.ini.
+They are only offered if [permissions.project] in config.ini allows it.
 """
 
 from __future__ import annotations
@@ -8,6 +8,7 @@ from __future__ import annotations
 from hacknplan_mcp.changes import ChangeSet
 from hacknplan_mcp.errors import InvalidInputError
 from hacknplan_mcp.items import id_of_item, item_path
+from hacknplan_mcp.permissions import AREA_OF_KIND
 from hacknplan_mcp.project import Project
 from hacknplan_mcp.rendering import is_closed_stage
 from hacknplan_mcp.schema import array, boolean, record, string
@@ -45,7 +46,7 @@ SPECIAL_INPUTS = {
 @Tool(
     title="Describe the project",
     access="write",
-    areas=("project_settings",),
+    areas=("project.description",),
     inputs={
         "description": string("What the team sees in the list of projects"),
         "info": string("General info, Markdown"),
@@ -75,7 +76,7 @@ def save_project(project: Project, **texts: str) -> str:
 @Tool(
     title="Change stages, categories and so on",
     access="write",
-    areas=("project_settings",),
+    areas=tuple(AREA_OF_KIND[name.replace("_", " ")] for name in LISTS),
     inputs={
         "list": string(choices=LISTS),
         "entries": array(ENTRY_INPUT, max_items=MAX_ENTRIES),
@@ -89,6 +90,7 @@ def save_project_list(project: Project, entries: list[dict], **inputs: str) -> s
     one, everywhere in the project. Use it only when the user asked for it.
     """
     kind = inputs["list"].replace("_", " ")
+    project.settings.require_write(AREA_OF_KIND[kind])
     # Everything is checked first, so that a typo doesn't leave half of the work done
     project.forget(kind)
     plans = []

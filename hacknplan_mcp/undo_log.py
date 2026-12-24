@@ -28,6 +28,7 @@ import time
 from collections.abc import Iterator
 
 from hacknplan_mcp.errors import UserFacingError
+from hacknplan_mcp.permissions import areas_of_entry
 from hacknplan_mcp.settings import BASE_FOLDER
 
 # systemd sets the variable to /var/lib/hacknplan-mcp
@@ -47,13 +48,16 @@ class RecordedChange:
         self.is_undone = False
 
     def add_line(self, line: dict) -> None:
-        """Take over one line of the log, but not its steps (see read_entries)."""
+        """Take over one line of the log, but not its steps (see read_entries).
+
+        The steps show which areas of config.ini the line is about, so that is kept.
+        """
         if "steps" not in line:
             self.is_undone = self.is_undone or "undone" in line
             return
         self.timestamp = line["time"]
         self.project_id = line["project"]
-        self.entries.append({**line, "steps": []})
+        self.entries.append({**line, "steps": [], "areas": areas_of_entry(line)})
 
 
 class UndoLog:

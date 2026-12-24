@@ -17,7 +17,7 @@ from hacknplan_mcp.tools.registry import Tool
 @Tool(
     title="Invite a member",
     access="write",
-    areas=("members",),
+    areas=("members.invitations",),
     inputs={
         "email": string(),
         "role": string("Name of a role in this project"),
@@ -80,6 +80,7 @@ def find_harmless_role(project: Project, wanted: str) -> int:
 
 def _check_no_role_is_needed(project: Project) -> None:
     """Ask for a role if the project has any that can be given to a new member."""
+    project.settings.require_read("members.roles")
     roles = project.entries("role")
     names = [entry["name"] for entry in roles if not entry.get("isAdmin")]
     if names:

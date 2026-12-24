@@ -1,7 +1,8 @@
 """Tools for roles, which decide what the members of a project may do.
 
-They are only offered with 'roles = write' in config.ini. Admin rights are off limits:
-nobody gets them here, nobody loses them, and roles that have them can't be changed.
+They are only offered if [permissions.members] in config.ini allows it. Admin rights are
+off limits: nobody gets them here, nobody loses them, and roles that have them can't be
+changed.
 """
 
 from __future__ import annotations
@@ -40,7 +41,7 @@ ACCESS_INPUT = record(
 @Tool(
     title="Create or change a role",
     access="write",
-    areas=("roles",),
+    areas=("members.roles",),
     inputs={
         "role": string("Existing role, name or id"),
         "name": string("New name"),
@@ -73,7 +74,7 @@ def save_role(
 @Tool(
     title="Give a member another role",
     access="write",
-    areas=("roles",),
+    areas=("members.member_roles",),
     inputs={"member": string("Name of the member"), "role": string()},
     required=("member", "role"),
 )

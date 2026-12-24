@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from hacknplan_mcp.errors import InvalidInputError
 from hacknplan_mcp.items import read_item
+from hacknplan_mcp.permissions import area_of_part
 from hacknplan_mcp.project import Project
 from hacknplan_mcp.schema import boolean, integer, string
 from hacknplan_mcp.text import normalize, parse_date
@@ -25,11 +26,17 @@ DETAIL_INPUTS = {
 
 
 def find_target(
-    project: Project, task: int | None, design_element: str | None
+    project: Project, task: int | None, design_element: str | None, part: str
 ) -> tuple[str, dict]:
-    """Return what kind of item is meant, and the item itself."""
+    """Return what kind of item is meant, and the item itself.
+
+    'part' is what the tool works with: 'comments' or 'attachments'. The AI must be
+    allowed to see them. If a tool changes something, it has to check that as well.
+    """
     if (task is None) == (design_element is None):
         raise InvalidInputError("Name either a 'task' or a 'design_element'.")
+    kind = "design element" if task is None else "task"
+    project.settings.require_read(area_of_part(kind, part))
     if task is not None:
         return "task", read_item(project, "task", task)
     element_id = find_design_element(project, design_element or "")

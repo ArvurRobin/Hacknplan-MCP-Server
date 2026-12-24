@@ -2,7 +2,7 @@
 
 Lets your AI work with your Hack'n'Plan projects. It speaks the Model Context Protocol (MCP), an open standard, so you can use Claude, Mistral, Perplexity, Codex, Gemini CLI and others, even several at once. [Which AIs work](#which-ais-work) has the details, including why ChatGPT's website can't connect yet.
 
-The server runs on your own Linux server and sleeps when nobody needs it. This is version 1.7.4 ([what changed](CHANGELOG.md)).
+The server runs on your own Linux server and sleeps when nobody needs it. This is version 1.8.0 ([what changed](CHANGELOG.md)).
 
 ## Quick start (Ubuntu and Debian)
 
@@ -85,15 +85,72 @@ What your AI can do:
 - **Members:** invite somebody by email (nobody can be removed)
 - **Undo:** take back what was changed through this server
 
-These are switched off until you allow them under `[permissions]` in `config.ini`:
+You decide for each of these what your AI may do. Changing the project itself, changing roles, creating projects, attaching files and deleting are switched off until you allow them. See [Permissions](#permissions).
 
-| Setting | What your AI can do then |
+## Permissions
+
+`config.ini` has a line for everything your AI can work with. Each line has one of these levels, and every level includes the ones before it:
+
+| Level | What your AI can do |
 | --- | --- |
-| `attachments = write` | Attach new text files, images, PDF files and sounds |
-| `project_settings = write` | Change the description of the project, its stages, categories, importance levels and types of design elements |
-| `roles = write` | Create and change roles, and give them to members |
-| `new_projects = write` | Create projects |
-| `delete = yes` | Delete tasks, boards, milestones, design elements, tags, comments and logged time |
+| `off` | No access. The AI doesn't see it. |
+| `read` | Look at it |
+| `write` | Also create and change it |
+| `delete` | Also delete it |
+
+The lines are in five groups. Not every level makes sense everywhere, so some lines accept fewer of them:
+
+| Group | Line | Levels | After installing |
+| --- | --- | --- | --- |
+| `[permissions.tasks]` | `tasks` | off, read, write, delete | write |
+| | `subtasks` | off, read, write, delete | delete |
+| | `assigned_members` | off, read, write | write |
+| | `comments` | off, read, write, delete | write |
+| | `logged_time` | off, read, write, delete | write |
+| | `attachments` | off, read, write | read |
+| | `tags` (the list of tags) | off, read, write, delete | write |
+| `[permissions.planning]` | `boards` | off, read, write, delete | write |
+| | `milestones` | off, read, write, delete | write |
+| `[permissions.design_model]` | `design_elements` | off, read, write, delete | write |
+| | `comments` | off, read, write, delete | write |
+| | `attachments` | off, read, write | read |
+| `[permissions.project]` | `description` | off, read, write | read |
+| | `stages`, `categories`, `importance_levels`, `design_element_types` | read, write | read |
+| | `new_projects` | off, write | off |
+| `[permissions.members]` | `members` (the list of members) | off, read | read |
+| | `invitations` | off, write | write |
+| | `roles` | off, read, write | read |
+| | `member_roles` (who has which role) | off, read, write | read |
+
+For example, this AI can read everything about tasks and comment on them, but it can't change them. It doesn't see who has logged how much time:
+
+```
+[permissions.tasks]
+tasks = read
+subtasks = read
+assigned_members = read
+comments = write
+logged_time = off
+attachments = read
+tags = read
+```
+
+Good to know:
+
+- **A part needs its whole.** With `tasks = off`, everything else in that group is off as well, except for the list of tags. The same goes for `design_elements`.
+- **What counts is the thing that changes.** Moving a task to a board changes the task. That needs `tasks = write`, and `boards = read` to find the board.
+- **Deleting a whole deletes its parts.** `tasks = delete` is enough to delete a task that has comments and logged time.
+- **`off` hides, but it can't clean up texts.** If a description or a comment mentions something hidden, the AI can still read it there. With `members = off`, names still appear where somebody has written something or is assigned to a task.
+- **Undo needs the same permission** as the change itself. Whether an undo may delete new tasks, boards and so on is a setting of its own: `remove_new_items` under `[undo]`.
+- **A missing line** means `read`, or `off` where `read` isn't possible.
+
+The permissions are the same for every AI and every project. `projects` under `[hacknplan]` decides which projects the AI sees at all.
+
+After changing permissions, start a new chat so that your AI sees the new list of tools. This shows what applies right now:
+
+```
+sudo python3 /opt/hacknplan-mcp/server.py check
+```
 
 ## Setup in detail
 
@@ -141,7 +198,7 @@ Run the installer again. It tests the key and the server:
 sudo bash /opt/hacknplan-mcp/install.sh
 ```
 
-On Debian and Ubuntu, the installer also adds two packages: `python3-pil` for large images and types like TGA or PSD, and `poppler-utils` for PDF files. If you don't want them, set `attachments = off` in the `config.ini` of the downloaded folder before the first run. On other systems, install Pillow and pdftotext yourself.
+On Debian and Ubuntu, the installer also adds two packages: `python3-pil` for large images and types like TGA or PSD, and `poppler-utils` for PDF files. If you don't want them, set both `attachments` lines in the `config.ini` of the downloaded folder to `off` before the first run. On other systems, install Pillow and pdftotext yourself.
 
 ### 4. Connect your web server
 
@@ -259,15 +316,16 @@ sudo a2dissite hacknplan-mcp-le-ssl
 sudo rm /etc/apache2/sites-available/hacknplan-mcp-le-ssl.conf
 ```
 
-If you allow or forbid whole areas under `[permissions]`, start a new chat so that your AI sees the new list of tools.
+After changing [permissions](#permissions), start a new chat so that your AI sees the new list of tools.
 
 ## What keeps you safe
 
 - **Some things aren't possible at all**, because there is no code for them: deleting a project, removing a member, giving or taking away admin rights, changing a role that has admin rights.
-- **Nothing is deleted** unless you change `delete` in `config.ini`. The only exceptions are small things that the AI has added itself, such as a comment or an attachment: taking that back removes them again. If you allow deleting, the AI has to ask before it deletes a task with attachments.
+- **You decide line by line** what the AI sees, changes and deletes. See [Permissions](#permissions).
+- **Nothing is deleted** unless you set a line to `delete`. After installing, only subtasks have that level, because they can be brought back completely. The other exceptions are small things that the AI has added itself, such as a comment or an attachment: taking that back removes them again. If you allow deleting tasks, the AI has to ask before it deletes one with attachments.
 - **An update never gives your AI more power.** New abilities that reach far, such as changing roles, stay off until you allow them.
 - **Uploads can't leak files.** The AI has to send the content itself. It can't name a file on your server or an internet address. Programs and web pages are refused.
-- **Undo.** The server remembers its last 200 changes. Ask your AI to take one back. If somebody changed the same thing since, it's left alone. A new story or design element isn't removed while it contains something that was added later, and a new tag isn't removed while tasks use it. The same goes for new stages, categories, roles and so on. With `delete = no`, new tasks, boards and so on stay in place, because removing them would mean deleting. Use `delete = undo` to allow that.
+- **Undo.** The server remembers its last 200 changes. Ask your AI to take one back. If somebody changed the same thing since, it's left alone. A new story or design element isn't removed while it contains something that was added later, and a new tag isn't removed while tasks use it. The same goes for new stages, categories, roles and so on. New tasks, boards and so on stay in place, because removing them would mean deleting. Use `remove_new_items = yes` to allow that for one day after they were created.
 - **Typos do no harm.** All names are checked before the first change is made.
 - **Two locks, and a third if you want:** the server wants your secret key, and it runs as its own user that can only write its undo log. You can also [only let certain addresses in](#optional-only-let-certain-addresses-in).
 - **Strangers can't block the server or keep it awake.** The key is checked before the rest of a request is read, and every request has a time limit. Requests without the key don't delay its sleep. They are in the log, with their address.
@@ -293,6 +351,14 @@ sudo bash Hacknplan-MCP-Server/install.sh
 ```
 
 If the installer lists new settings, copy those lines from the `config.ini` in the downloaded folder to `/opt/hacknplan-mcp/config.ini`. Then start a new chat, so that your AI sees new tools.
+
+**Coming from a version before 1.8.0?** Your old section `[permissions]` still works, and your AI can do the same as before. To use the new groups, print them. They already have the levels that match your old settings:
+
+```
+sudo python3 /opt/hacknplan-mcp/server.py permissions
+```
+
+Then open `config.ini`, replace the whole old section `[permissions]` with that text and set `remove_new_items` under `[undo]` to what the last line says. If both are there, the new lines win.
 
 **Coming from a version before 1.5.0?** Nothing has to change for Claude. The section `[claude]` is now called `[access]`, but the old name still works. To connect other AIs, set `allowed_ips = all` in `config.ini` and run [step 4](#4-connect-your-web-server) again, because older versions only let Anthropic's addresses in. With Apache, see [Changing settings](#changing-settings) first.
 
@@ -335,6 +401,7 @@ These help them:
 | File | What it does |
 | --- | --- |
 | `cli.py`, `settings.py`, `webserver_config.py` | Commands, `config.ini`, settings for nginx, Apache and Caddy. |
+| `permissions.py`, `permission_text.py` | Which permissions there are, and their explanations in `config.ini`. |
 | `http_messages.py` | Reads and sends HTTP, for requests from the AI and to Hack'n'Plan. |
 | `file_reader.py`, `office_text.py`, `image_scaler.py` | Turn attachments into text or images. |
 | `rendering.py`, `text.py` | Put tasks, dates, amounts and so on into words. |
@@ -349,6 +416,8 @@ As an example, this happens when the AI renames a tag:
 3. `save_tags` looks up the tag by its name (`project.py`) and makes sure that the new name is free. Both happen in `tools/named_entries.py`.
 4. `change.update(...)` compares old and new, sends what is different (`items.py`, `api_client.py`) and writes the old name to the undo log.
 5. `change.report(...)` returns the answer, with the number that `undo_change` needs.
+
+Permissions are written as `group.name`, for example `tasks.comments`. A tool names its areas in `@Tool`, so it's only offered if one of them is allowed. Tools with several areas also check the one that a request is about, with `require_read`, `require_write` or `require_delete` from `settings.py`. A new area belongs in `permissions.py`, `permission_text.py` and `config.ini`.
 
 To add a tool, write a function with the `@Tool` decorator in a file in `tools/`. The AI reads the docstring of the function as its description. A new file also has to be listed in `tools/__init__.py`.
 
@@ -389,6 +458,7 @@ sudo journalctl -u hacknplan-mcp -n 30
 | --- | --- |
 | The AI can't connect, 401 | The secret key in your AI is different from the one in `config.ini`, or it isn't sent at all. Remove the connector and add it again. |
 | `Refused ... wrong key` in the log | Somebody has called the server with a wrong key. If it wasn't your AI, you don't have to do anything: the key is too long to guess. |
+| "config.ini doesn't let the AI ..." | The message names the line and its group. Change it if you want to allow this, see [Permissions](#permissions). |
 | The AI wants to sign in with OAuth | This server has no OAuth. Look for "API key", "bearer token" or "request header" instead. If there is none, this AI can't connect yet. |
 | 403 in the web server's log | `allowed_ips` in `config.ini` doesn't contain the address of your AI, or its addresses have changed. Correct it or use `all`, then run step 4 again. |
 | 502 or 504 | The server doesn't start. Run `install.sh` again, it tests everything. |

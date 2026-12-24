@@ -17,7 +17,7 @@ class DeletionTest(ToolTest):
 
     def setUp(self):
         super().setUp()
-        self.context.settings.delete_mode = "yes"
+        self.allow("delete")
         self.task = self.api.add_task("Dragon")
         self.comments = f"workitems/{self.task}/comments"
         self.logs = f"workitems/{self.task}/worklogs"
@@ -136,7 +136,7 @@ class UploadTest(ToolTest):
     def setUp(self):
         super().setUp()
         self.task = self.api.add_task("Dragon")
-        self.context.settings.permissions["attachments"] = "write"
+        self.allow("write", "tasks.attachments", "design_model.attachments")
 
     def upload(self, name: str, **content) -> str:
         """Attach a file to the task."""

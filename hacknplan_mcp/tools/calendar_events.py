@@ -19,19 +19,19 @@ from hacknplan_mcp.tools.registry import Tool
 
 DEFAULT_DAYS = 30
 MAX_EVENTS = 300
+# The calendar mixes all of them, so the AI must be allowed to see all of them
+CALENDAR_AREAS = ("tasks.tasks", "planning.boards", "planning.milestones")
 
 
 @Tool(
-    title="Show calendar",
-    areas=("tasks", "boards", "milestones"),
-    inputs={"since": DATE, "until": DATE},
+    title="Show calendar", areas=CALENDAR_AREAS, inputs={"since": DATE, "until": DATE}
 )
 def get_calendar(project: Project, since: str = "", until: str = "") -> str:
     """Show the events of the project's calendar between two days.
 
     Without dates, these are the next 30 days.
     """
-    for area in ("tasks", "boards", "milestones"):  # the calendar mixes all of them
+    for area in CALENDAR_AREAS:
         project.settings.require_read(area)
     today = datetime.date.today()
     first_day = format_date(parse_date(since)) or today.isoformat()

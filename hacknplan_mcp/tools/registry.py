@@ -20,8 +20,9 @@ class Tool:
     for the AI and for you. The function gets the project as its first argument, or the
     context if 'needs_project' is off. The other arguments are the inputs by their name.
 
-    'access' is read, write or delete. 'areas' are areas from [permissions] in
-    config.ini. The tool is offered if one of them allows this kind of access.
+    'access' is read, write or delete. 'areas' are areas from permissions.py. The tool
+    is offered if config.ini allows this kind of access in one of them. If it has more
+    than one area, the function has to check which one a request is about.
     """
 
     def __init__(
@@ -61,11 +62,14 @@ class Tool:
 
     def is_allowed(self, settings: Settings) -> bool:
         """Return whether config.ini lets the AI use this tool."""
-        if self._access == "delete" and settings.delete_mode != "yes":
-            return False
-        if self.is_read_only:
-            return not self._areas or any(map(settings.can_read, self._areas))
-        return any(map(settings.can_write, self._areas or settings.permissions))
+        if self.is_read_only and not self._areas:
+            return True
+        checks = {
+            "read": settings.can_read,
+            "write": settings.can_write,
+            "delete": settings.can_delete,
+        }
+        return any(map(checks[self._access], self._areas or settings.permissions))
 
     def describe(self) -> dict:
         """Return the entry for the tool list that the AI gets."""

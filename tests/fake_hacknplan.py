@@ -79,6 +79,7 @@ class FakeHackNPlan(HackNPlanApi):
         self._routes = {  # addresses, and who answers them
             r"tags(?:/(\d+))?": self._answer_tags,
             r"workitems/(\d+)/tags(?:/(\d+))?": self._answer_task_tags,
+            r"workitems/(\d+)/users(?:/(\d+))?": self._answer_task_users,
             r"workitems/(\d+)/subtasks(?:/(\d+))?": self._answer_subtasks,
             r"workitems/(\d+)/dependencies(?:/(\d+))?": self._answer_dependencies,
             r"\w+/\d+/attachments(?:/(\d+))?": self._answer_attachments,
@@ -187,6 +188,7 @@ class FakeHackNPlan(HackNPlanApi):
         lists = {
             "/projects": [{"id": 1, "name": "Test", "costMetric": "hours"}],
             "users": self.members,
+            "metrics": self.metrics,
             "boards/1/metrics": self.metrics,
             "/projects/1": {"id": 1, "name": "Test", **self.project},
             "/users/me": {"id": 5, "username": "robin"},
@@ -291,6 +293,10 @@ class FakeHackNPlan(HackNPlanApi):
             fields = body if isinstance(body, dict) else {"text": body}
             self.add_entry(address, "robin", **fields)
             return 201, entries[-1]
+        if method == "PUT":
+            (entry,) = [e for e in entries if e.get("commentId") == int(entry_id)]
+            entry["text"] = body
+            return 200, None
         assert method == "DELETE"
         self.entries[address] = [
             e
@@ -387,6 +393,15 @@ class FakeHackNPlan(HackNPlanApi):
             tag_ids.append(body)
         else:
             tag_ids.remove(int(tag_id))
+        return 200, None
+
+    def _answer_task_users(self, method, task_id, user_id, body) -> tuple:
+        """Assign a member to a task or take the member off."""
+        members = self.tasks[int(task_id)].setdefault("assignedUsers", [])
+        if method == "POST":
+            members.append({"user": {"id": body, "username": f"user {body}"}})
+        else:
+            members[:] = [m for m in members if m["user"]["id"] != int(user_id)]
         return 200, None
 
     def _answer_subtasks(self, method, task_id, subtask_id, body) -> tuple:

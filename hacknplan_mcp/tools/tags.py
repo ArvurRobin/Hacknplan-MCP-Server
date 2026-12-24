@@ -26,7 +26,7 @@ TAG_INPUT = record(
 @Tool(
     title="Create or change tags",
     access="write",
-    areas=("tasks",),
+    areas=("tasks.tags",),
     inputs={"tags": array(TAG_INPUT, max_items=MAX_TAGS)},
     required=("tags",),
 )

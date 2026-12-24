@@ -7,8 +7,9 @@ import binascii
 from hacknplan_mcp.changes import ChangeSet
 from hacknplan_mcp.errors import ApiError, InvalidInputError, UnreadableFileError
 from hacknplan_mcp.file_reader import Image, read_image, read_text
-from hacknplan_mcp.items import ITEM_KINDS, id_of_item, item_label, item_path, read_item
+from hacknplan_mcp.items import id_of_item, item_label, item_path, read_item
 from hacknplan_mcp.matching import find_match
+from hacknplan_mcp.permissions import area_of_part
 from hacknplan_mcp.project import Project
 from hacknplan_mcp.rendering import author_and_date
 from hacknplan_mcp.schema import integer, string
@@ -23,7 +24,7 @@ MAX_FILE_SIZE = 25 * 1024 * 1024
 
 @Tool(
     title="Open an attachment",
-    areas=("attachments",),
+    areas=("tasks.attachments", "design_model.attachments"),
     inputs={
         **TARGET_INPUTS,
         "attachment": string("Name or id. Not needed if there is only one"),
@@ -42,8 +43,7 @@ def read_attachment(
     Shows images and the text of documents: text files, PDF, Word, Excel, PowerPoint and
     OpenDocument. get_tasks and get_design_model list what is attached.
     """
-    kind, item = find_target(project, task, design_element)
-    project.settings.require_read(ITEM_KINDS[kind].area)
+    kind, item = find_target(project, task, design_element, "attachments")
     file = _find_file(project, kind, item, attachment)
     size = _announced_size(file)
     if size > MAX_FILE_SIZE:
@@ -77,7 +77,7 @@ def read_attachments(project: Project, kind: str, item_id: int) -> list[dict]:
 @Tool(
     title="Choose a card picture",
     access="write",
-    areas=("tasks",),
+    areas=("tasks.tasks",),
     inputs={
         "task": integer("Task number"),
         "attachment": string("Name or id of an attached image, '' for no picture"),
@@ -86,7 +86,7 @@ def read_attachments(project: Project, kind: str, item_id: int) -> list[dict]:
 )
 def set_card_picture(project: Project, task: int, attachment: str = "") -> str:
     """Show an attached image on the card of a task, or take the picture off."""
-    project.settings.require_read("attachments")
+    project.settings.require_read("tasks.attachments")
     item = read_item(project, "task", task)
     attachments = read_attachments(project, "task", task)
     old_id = _card_picture_of(attachments)
@@ -141,7 +141,7 @@ def _restore_card_picture(project: Project, step: dict, text: str) -> str:
 
 def describe_attachments(project: Project, kind: str, item_id: int) -> list[str]:
     """List the attached files, unless config.ini hides them."""
-    if not project.settings.can_read("attachments"):
+    if not project.settings.can_read(area_of_part(kind, "attachments")):
         return []
     lines = []
     for attachment in read_attachments(project, kind, item_id):

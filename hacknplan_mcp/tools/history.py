@@ -6,7 +6,8 @@ import time
 
 from hacknplan_mcp.context import Context
 from hacknplan_mcp.errors import InvalidInputError, NotFoundError
-from hacknplan_mcp.items import ITEM_KINDS, KINDS_IN_SHORT_LISTS
+from hacknplan_mcp.items import KINDS_IN_SHORT_LISTS
+from hacknplan_mcp.permissions import AREA_OF_KIND, areas_of_entry
 from hacknplan_mcp.project import Project
 from hacknplan_mcp.schema import integer
 from hacknplan_mcp.text import nested
@@ -20,8 +21,8 @@ SHOWN_STEPS = 5
 ONE_DAY = 24 * 60 * 60
 MAX_CONTENTS = 200
 
-# Changes that don't belong to an item -> their area in [permissions]
-OTHER_AREAS = {"project": "project_settings", "member": "roles"}
+HIDDEN_STEP = "something that config.ini hides"
+
 # New entries of these lists can only be removed while no task uses them
 TASK_FILTERS = {
     "stage": "stageId",
@@ -47,7 +48,8 @@ def list_changes(context: Context, limit: int = 15) -> str:
             continue
         date = time.strftime("%Y-%m-%d %H:%M", time.localtime(change.timestamp))
         undone = " [taken back]" if change.is_undone else ""
-        steps = [entry["text"] for entry in change.entries]
+        steps = [_visible_text(context, entry) for entry in change.entries]
+        steps = list(dict.fromkeys(steps))  # one hint about hidden steps is enough
         if len(steps) > SHOWN_STEPS:
             steps[SHOWN_STEPS:] = [f"and {len(steps) - SHOWN_STEPS} more"]
         lines.append(
@@ -78,7 +80,7 @@ def undo_change(context: Context, change: int | None = None) -> str:
 
     # Taking back something new means deleting it, and that has rules of its own
     new_items = [entry for entry in chosen.entries if _is_new_item(entry)]
-    reason_to_keep = _reason_to_keep(project, chosen) if new_items else ""
+    reason_to_keep = _reason_to_keep(project, chosen, new_items) if new_items else ""
     if reason_to_keep and len(new_items) == len(chosen.entries):
         raise InvalidInputError(
             f"Change {chosen.number} can't be taken back here, {reason_to_keep}. "
@@ -101,6 +103,12 @@ def undo_change(context: Context, change: int | None = None) -> str:
         context.forget_everything()
     context.undo_log.mark_undone(chosen.number)
     return "\n".join([f"Change {chosen.number} was taken back.", *results])
+
+
+def _visible_text(context: Context, entry: dict) -> str:
+    """Return what a step has changed, unless config.ini hides that by now."""
+    is_visible = all(map(context.settings.can_read, entry["areas"]))
+    return entry["text"] if is_visible else HIDDEN_STEP
 
 
 def _choose_change(changes: list[RecordedChange], number: int | None) -> RecordedChange:
@@ -126,7 +134,7 @@ def _load_steps(context: Context, change: RecordedChange) -> None:
     if not any(entry["steps"] for entry in entries):
         raise InvalidInputError(
             f"Change {change.number} can only be taken back in Hack'n'Plan itself: "
-            f"{change.entries[0]['text']}"
+            f"{_visible_text(context, change.entries[0])}"
         )
     change.entries = entries
 
@@ -142,12 +150,9 @@ def _find_project(context: Context, change: RecordedChange) -> Project:
 
 
 def _check_permission(project: Project, entry: dict) -> None:
-    """Make sure that the AI may still change this kind of item."""
-    kind, _, _ = entry["item"].rpartition(" ")
-    if kind in ITEM_KINDS:
-        project.settings.require_write(ITEM_KINDS[kind].area)
-    elif kind in OTHER_AREAS:
-        project.settings.require_write(OTHER_AREAS[kind])
+    """Make sure that the AI may still change what this step has changed."""
+    for area in sorted(areas_of_entry(entry)):
+        project.settings.require_write(area)
 
 
 def _is_new_item(entry: dict) -> bool:
@@ -155,11 +160,16 @@ def _is_new_item(entry: dict) -> bool:
     return any(step.get("deletes") for step in entry["steps"])
 
 
-def _reason_to_keep(project: Project, change: RecordedChange) -> str:
+def _reason_to_keep(
+    project: Project, change: RecordedChange, new_items: list[dict]
+) -> str:
     """Return why new items of this change must not be deleted, if there is a reason."""
-    if project.settings.delete_mode == "no":
+    kinds = {entry["item"].rpartition(" ")[0] for entry in new_items}
+    may_delete = all(project.settings.can_delete(AREA_OF_KIND[kind]) for kind in kinds)
+    if not may_delete and not project.settings.removes_new_items:
         return (
-            "because deleting is switched off ('delete = undo' in config.ini allows it)"
+            "because deleting is switched off ('remove_new_items = yes' in [undo] in "
+            "config.ini allows it)"
         )
     if time.time() - change.timestamp > ONE_DAY:
         return "because it was created more than a day ago and may be in use"
@@ -222,14 +232,16 @@ def _users_of(project: Project, kind: str, item_id: int) -> list[str]:
     """Name everything that uses a tag, stage, role and so on."""
     if kind == "role":
         project.forget("members")
+        shows_names = project.settings.can_read("members.members")
         return [
-            member["user"]["username"]
+            member["user"]["username"] if shows_names else "a member"
             for member in project.members()
             if nested(member, "role", "roleId") == item_id
         ]
     if kind == "design element type":
         name = project.name_of(kind, item_id)
-        return [e.name for e in project.design_elements() if e.type == name]
+        users = [e.id for e in project.design_elements() if e.type == name]
+        return [project.name_of("design element", user) for user in users]
     if kind == "tag":
         numbers = tasks_with_tag(project, item_id)
     else:

@@ -6,11 +6,12 @@ import copy
 import unittest
 
 from hacknplan_mcp.errors import ApiError, InvalidInputError
+from hacknplan_mcp.permissions import AREAS
 from hacknplan_mcp.project import Project
 from hacknplan_mcp.tools.registry import allowed_tools
 from tests.tool_test import ToolTest
 
-NEW_AREAS = {"project_settings": "write", "roles": "write", "new_projects": "write"}
+NEW_AREAS = [area for area in AREAS if area.startswith(("project.", "members."))]
 
 
 class PermissionTest(ToolTest):
@@ -27,13 +28,13 @@ class PermissionTest(ToolTest):
         }
         settings = self.context.settings
         self.assertEqual(powerful & allowed_tools(settings).keys(), set())
-        settings.permissions.update(NEW_AREAS, attachments="write")
+        self.allow("write")
         self.assertEqual(powerful - allowed_tools(settings).keys(), set())
 
     def test_undo_needs_the_permission_as_well(self):
-        self.context.settings.permissions.update(NEW_AREAS)
+        self.allow("write", *NEW_AREAS)
         self.run_tool("save_project", description="New")
-        self.context.settings.permissions["project_settings"] = "read"
+        self.allow("read", "project.description")
         with self.assertRaisesRegex(InvalidInputError, "config.ini"):
             self.run_tool("undo_change")
 
@@ -43,7 +44,7 @@ class SettingsToolTest(ToolTest):
 
     def setUp(self):
         super().setUp()
-        self.context.settings.permissions.update(NEW_AREAS)
+        self.allow("write", *NEW_AREAS)
 
 
 class ProjectTest(SettingsToolTest):

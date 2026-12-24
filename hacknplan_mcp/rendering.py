@@ -25,29 +25,35 @@ def describe_task(project: Project, task: dict) -> str:
     """Describe a task in one line.
 
     For example: '#17 Double jump | Planned | Programming | board: Sprint 1 | 2/5 h'.
+    What config.ini hides is left out.
     """
+    can_read = project.settings.can_read
     estimated = task.get("estimatedCost")
     logged = task.get("loggedCost")
     effort = ""
-    if estimated or logged:
+    if not can_read("tasks.logged_time"):
+        effort = f"estimate: {project.effort(estimated)}" if estimated else ""
+    elif estimated or logged:
         effort = f"{format_amount(logged)}/{project.effort(estimated)}"
     story_mark = " (story)" if task.get("isStory") else ""
     tags = ", ".join(tag["name"] for tag in task.get("tags") or [])
     members = " ".join(
         f"@{member['user']['username']}" for member in task.get("assignedUsers") or []
     )
+    board = f"board: {nested(task, 'board', 'name') or 'backlog'}"
+    design_element = labeled("design: ", nested(task, "designElement", "name"))
     return join_parts(
         f"#{task['workItemId']} {task['title']}{story_mark}",
         nested(task, "stage", "name"),
         nested(task, "category", "name"),
         nested(task, "importanceLevel", "name"),
-        f"board: {nested(task, 'board', 'name') or 'backlog'}",
-        labeled("design: ", nested(task, "designElement", "name")),
+        board if project.shows("board") else "",
+        design_element if project.shows("design element") else "",
         labeled("story #", task.get("parentStoryId")),
         effort,
         labeled("due ", format_date(task.get("dueDate"))),
-        labeled("tags: ", tags),
-        members,
+        labeled("tags: ", tags) if project.shows("tag") else "",
+        members if can_read("tasks.assigned_members") else "",
         "BLOCKED" if task.get("isBlocked") else "",
     )
 

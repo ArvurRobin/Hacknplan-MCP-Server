@@ -14,45 +14,38 @@ from hacknplan_mcp.project import Project
 from hacknplan_mcp.text import format_date, nested
 from hacknplan_mcp.type_hints import Any
 
-# What Hack'n'Plan calls a kind of item, and where it's found. 'area' is an area of
-# [permissions] in config.ini. 'closing_body' and 'deletion_body' tell Hack'n'Plan to
-# leave everything alone that is inside of the item. This server only closes and deletes
-# items that are empty anyway.
+# What Hack'n'Plan calls a kind of item, and where it's found. 'closing_body' and
+# 'deletion_body' tell Hack'n'Plan to leave everything alone that is inside of the item.
+# This server only closes and deletes items that are empty anyway.
 ItemKind = namedtuple(
     "ItemKind",
-    "area path id_field name_field closing_body deletion_body",
+    "path id_field name_field closing_body deletion_body",
     defaults=(None, None),
 )
 
 ITEM_KINDS = {
-    "task": ItemKind("tasks", "workitems", "workItemId", "title"),
-    "board": ItemKind(
-        "boards", "boards", "boardId", "name", closing_body={"closeTasks": False}
-    ),
+    "task": ItemKind("workitems", "workItemId", "title"),
+    "board": ItemKind("boards", "boardId", "name", closing_body={"closeTasks": False}),
     "milestone": ItemKind(
-        "milestones",
         "milestones",
         "milestoneId",
         "name",
         closing_body={"closeBoards": False, "closeTasks": False},
     ),
     "design element": ItemKind(
-        "design_model",
         "designelements",
         "designElementId",
         "name",
         deletion_body={"deleteWorkItems": False},
     ),
-    "tag": ItemKind("tasks", "tags", "tagId", "name"),
-    "stage": ItemKind("project_settings", "stages", "stageId", "name"),
-    "category": ItemKind("project_settings", "categories", "categoryId", "name"),
-    "importance level": ItemKind(
-        "project_settings", "importancelevels", "importanceLevelId", "name"
-    ),
+    "tag": ItemKind("tags", "tagId", "name"),
+    "stage": ItemKind("stages", "stageId", "name"),
+    "category": ItemKind("categories", "categoryId", "name"),
+    "importance level": ItemKind("importancelevels", "importanceLevelId", "name"),
     "design element type": ItemKind(
-        "project_settings", "designelementtypes", "designElementTypeId", "name"
+        "designelementtypes", "designElementTypeId", "name"
     ),
-    "role": ItemKind("roles", "roles", "roleId", "name"),
+    "role": ItemKind("roles", "roleId", "name"),
 }
 # Hack'n'Plan can't return a single tag. The other lists are short as well, so their
 # entries are looked up in the list, too

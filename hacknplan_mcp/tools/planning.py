@@ -26,7 +26,7 @@ STATUS_INPUT = string(choices=("open", "closed"))
 @Tool(
     title="Create or change a board",
     access="write",
-    areas=("boards",),
+    areas=("planning.boards",),
     inputs={
         "board": string("Existing board, name or id"),
         **DETAIL_INPUTS,
@@ -68,7 +68,7 @@ def save_board(
 @Tool(
     title="Create or change a milestone",
     access="write",
-    areas=("milestones",),
+    areas=("planning.milestones",),
     inputs={
         "milestone": string("Existing milestone, name or id"),
         **DETAIL_INPUTS,
@@ -124,7 +124,7 @@ def _plan_closing(
             "'move_open_tasks_to' is for closing an open board. To move tasks without "
             "closing it, use update_tasks."
         )
-    project.settings.require_write("tasks")
+    project.settings.require_write("tasks.tasks")
     return Leftovers(project, board, destination)
 
 
@@ -140,7 +140,11 @@ def _check_nothing_is_open(project: Project, kind: str, item: dict) -> None:
         contents = "boards"
         advice = "Close them or move them somewhere else first."
         boards = project.boards_of(item_id)
-        open_items = [b["name"] for b in boards if not b.get("closingDate")]
+        open_items = [
+            project.name_of("board", board["boardId"])
+            for board in boards
+            if not board.get("closingDate")
+        ]
     if open_items:
         raise InvalidInputError(
             f"{item['name']} still has open {contents}: {', '.join(open_items[:50])}. "
