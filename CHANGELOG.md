@@ -1,5 +1,43 @@
 # Changelog
 
+## 1.7.0 (2026-12-24)
+
+This version closes most of the gaps between the server and Hack'n'Plan itself.
+
+**Updating:** run `install.sh` of the new version as usual, then start a new chat so that your AI sees the new tools. Your `config.ini` keeps working. What reaches far is switched off until you allow it. The installer lists the new settings.
+
+### Added
+
+- **Finish a sprint:** when a board is closed, its open tasks can move to another board or the backlog in the same step.
+- **Duplicate a board** with its tasks, or **a design element** with everything inside of it, up to 100 tasks and 50 elements at once.
+- **Better search:** by creation and closing date, creator, estimate, tasks that nobody is assigned to, and a design element including everything inside of it. Results can be in reverse order.
+- **What a task blocks:** dependencies are shown in both directions.
+- **Progress of a design element** including the elements inside of it.
+- **The whole design model as one text**, with all descriptions, and design elements can be reordered.
+- **Calendar:** the events between two days.
+- **Card pictures:** choose an attached image for the card of a task.
+- **General info of a board** can be changed. The description of the project is shown.
+
+### Added, but switched off
+
+These need a line under `[permissions]` in `config.ini`:
+
+- **`attachments = write`:** attach text files, images, PDF files and sounds. The AI has to send the content itself, so nobody can make it pass on a file from your server. Programs and web pages are refused.
+- **`project_settings = write`:** change the description of the project, its stages, categories, importance levels and types of design elements.
+- **`roles = write`:** create and change roles, and give them to members. Admin rights can neither be given nor taken away.
+- **`new_projects = write`:** create projects. The server can't delete them again.
+- **`delete = yes`** now also allows deleting a single comment or time entry.
+
+### Fixed
+
+- **Projects that count in days** showed their estimates as points. They are shown in hours now, together with the hours that one day has.
+
+### For developers
+
+- `tools/named_entries.py` has what tags, stages, categories and roles have in common.
+- Eleven new tools need about 0.4 MB more memory and no measurable time.
+- The tests now cover copying, searching, the design model, project settings and roles.
+
 ## 1.6.0 (2026-12-24)
 
 This version needs less memory and CPU time. The tools, their answers and the security are the same as before, there are no new dependencies, and `config.ini` doesn't need any changes.

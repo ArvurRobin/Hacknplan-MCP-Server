@@ -42,7 +42,11 @@ class Project:
         self.name = data["name"]
         self.path = f"/projects/{self.id}"
         self.is_closed = bool(data.get("closingDate"))
-        self.counts_hours = "hour" in str(data.get("costMetric")).lower()
+        cost_metric = str(data.get("costMetric")).lower()
+        # A project can also count in days, but those are only shown to people. The API
+        # still has hours
+        self.hours_per_day = data.get("hoursPerDay") if "day" in cost_metric else None
+        self.counts_hours = "hour" in cost_metric or "day" in cost_metric
         self._unit = "h" if self.counts_hours else "pt"
         self.undo_log = context.undo_log
         self._cache = ExpiringCache()

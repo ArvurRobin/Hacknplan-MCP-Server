@@ -21,8 +21,10 @@ DATE = "2026-12-23T12:00:00Z"
 
 # Fields that a request sends as an id, and that an answer contains as an object
 LINKS = {
-    "categoryId": ("category", CATEGORIES),
-    "designElementTypeId": ("type", ELEMENT_TYPES),
+    "categoryId": ("category", "categories"),
+    "designElementTypeId": ("type", "designelementtypes"),
+    "importanceLevelId": ("importanceLevel", "importancelevels"),
+    "stageId": ("stage", "stages"),
 }
 # Names in a search -> names in a task
 TASK_FILTERS = {
@@ -53,6 +55,22 @@ class FakeHackNPlan(HackNPlanApi):
         self.events: list[dict] = []
         self.project: dict = {"description": "A game", "generalInfo": None}
         self.queries: list[tuple[str, dict]] = []
+        self.members: list[dict] = []
+        level = {"importanceLevelId": 1, "name": "Normal", "isDefault": True}
+        self.lists = {
+            "categories": _names(CATEGORIES, "categoryId"),
+            "stages": [_show_stage(key) for key in STAGES],
+            "designelementtypes": _names(ELEMENT_TYPES, "designElementTypeId"),
+            "importancelevels": [level],
+            "roles": [],
+        }
+        self.design_access = _access(3, "Game design model", False)
+        self.category_access = [
+            {"categoryId": key, "canRead": True, "canUpdate": False, "canWrite": False}
+            for key in CATEGORIES
+        ]
+        self.sections = [_access(1, "Boards", True), _access(2, "Storage", False)]
+        self.new_projects: list[dict] = []
         self.stubborn_moves = 0  # so many moves of subtasks end at the bottom
         self.saves_changes = True
         self._last_id = 0
@@ -65,6 +83,9 @@ class FakeHackNPlan(HackNPlanApi):
             r"\w+/\d+/attachments(?:/(\d+))?": self._answer_attachments,
             r"(\w+/\d+/(?:comments|worklogs))(?:/(\d+))?": self._answer_entries,
             r"boards(?:/(\d+)(/closure)?)?": self._answer_boards,
+            f"({'|'.join(self.lists)})(?:/(\\d+))?": self._answer_lists,
+            r"users/(\d+)": self._answer_members,
+            r"(/projects(?:/1)?)": self._answer_projects,
             r"designelements/\d+/metrics": self._answer_metrics,
             r"workitems(?:/(\d+))?": self._answer_tasks,
             r"designelements(?:/(\d+))?": self._answer_elements,
@@ -144,12 +165,7 @@ class FakeHackNPlan(HackNPlanApi):
         """Choose who answers a request."""
         lists = {
             "/projects": [{"id": 1, "name": "Test", "costMetric": "hours"}],
-            "categories": _names(CATEGORIES, "categoryId"),
-            "stages": [_show_stage(key) for key in STAGES],
-            "designelementtypes": _names(ELEMENT_TYPES, "designElementTypeId"),
-            "importancelevels": [{"importanceLevelId": 1, "name": "Normal"}],
-            "users": [],
-            "roles": [],
+            "users": self.members,
             "milestones": [],
             "boards/1/metrics": self.metrics,
             "/projects/1": {"id": 1, "name": "Test", **self.project},
@@ -164,6 +180,63 @@ class FakeHackNPlan(HackNPlanApi):
             if match:
                 return answer(method, *match.groups(), body)
         raise AssertionError(f"The imitation doesn't know {method} {path}")
+
+    def _answer_projects(self, method, path, body) -> tuple:
+        """Create a project or change the only one."""
+        if path == "/projects":
+            assert method == "POST"
+            self.new_projects.append(body)
+            return 201, {"id": 100 + len(self.new_projects), **body}
+        assert method == "PATCH"
+        self.project.update(body)
+        return 200, None
+
+    def _answer_members(self, method, user_id, body) -> tuple:
+        """Give a member another role."""
+        assert (method, list(body)) == ("PATCH", ["roleId"])
+        (role,) = [r for r in self.lists["roles"] if r["roleId"] == body["roleId"]]
+        for member in self.members:
+            if member["user"]["id"] == int(user_id):
+                member["role"] = role
+        return 200, None
+
+    def _answer_lists(self, method, name, entry_id, body) -> tuple:
+        """Answer requests about stages, categories, roles and so on."""
+        entries = self.lists[name]
+        if method == "GET":
+            assert entry_id is None
+            return 200, entries
+        id_field = next(field for field in entries[0] if field.endswith("Id"))
+        if method == "POST":
+            entries.append({id_field: self._new_id() + 1000, **body})
+            return 201, entries[-1]
+        (entry,) = [e for e in entries if e[id_field] == int(entry_id)]
+        if method == "DELETE":
+            entries.remove(entry)
+            return 200, None
+        if body.get("isDefault"):
+            for other in entries:
+                other["isDefault"] = False
+        permissions = body.pop("permissions", None)
+        entry.update(body)
+        return 200, self._change_role(permissions) if name == "roles" else entry
+
+    def _change_role(self, permissions: dict | None) -> dict:
+        """All roles share the same rights here. Only this answer shows them."""
+        if permissions:
+            assert set(permissions) == {
+                "categoryPermissions",
+                "gameDesignModelPermissions",
+                "featurePermissions",
+            }
+            self.category_access = permissions["categoryPermissions"]
+            self.design_access = permissions["gameDesignModelPermissions"]
+            self.sections = permissions["featurePermissions"]
+        return {
+            "categoryAccess": self.category_access,
+            "designAccess": self.design_access,
+            "featureAccess": self.sections,
+        }
 
     def _answer_metrics(self, _method, _body) -> tuple:
         """The numbers of design elements are chosen by the test, like all others."""
@@ -376,7 +449,7 @@ class FakeHackNPlan(HackNPlanApi):
         return 200, self._show_element(element_id) if method == "GET" else None
 
     def _show_task(self, task_id: int) -> dict:
-        task = _with_links(self.tasks[task_id])
+        task = self._with_links(self.tasks[task_id])
         board = self.boards.get(task.get("boardId"))  # tests can create new ones
         task["board"] = board
         tags = [{"tagId": key, **self.tags[key]} for key in task["tagIds"]]
@@ -392,8 +465,17 @@ class FakeHackNPlan(HackNPlanApi):
             "hasDependencies": bool(task.get("dependencyIds")),
         }
 
+    def _with_links(self, item: dict) -> dict:
+        """Replace ids by objects."""
+        links = {}
+        for id_field, (key, list_name) in LINKS.items():
+            for entry in self.lists[list_name]:
+                if entry[id_field] == item.get(id_field):
+                    links[key] = entry
+        return {"creationDate": DATE, **item, **links}
+
     def _show_element(self, element_id: int) -> dict:
-        element = _with_links(self.elements[element_id])
+        element = self._with_links(self.elements[element_id])
         parent = {"designElementId": element["parentId"]}
         tasks = [
             t for t in self.tasks.values() if t.get("designElementId") == element_id
@@ -406,6 +488,11 @@ class FakeHackNPlan(HackNPlanApi):
         }
 
 
+def _access(section_id: int, name: str, can_write: bool) -> dict:
+    """Return the rights for a section of the project that can be read."""
+    return {"id": section_id, "name": name, "canRead": True, "canWrite": can_write}
+
+
 def _show_stage(stage_id: int) -> dict:
     """Return a stage. Only the last one closes tasks."""
     status = "closed" if stage_id == len(STAGES) else "created"
@@ -415,15 +502,3 @@ def _show_stage(stage_id: int) -> dict:
 def _names(names: dict[int, str], id_field: str) -> list[dict]:
     """Build a list of categories, stages and so on."""
     return [{id_field: key, "name": name} for key, name in names.items()]
-
-
-def _with_links(item: dict) -> dict:
-    """Replace ids by objects."""
-    links: dict[str, dict] = {
-        key: {field: item[field], "name": names[item[field]]}
-        for field, (key, names) in LINKS.items()
-        if item.get(field)
-    }
-    if item.get("stageId"):
-        links["stage"] = _show_stage(item["stageId"])
-    return {"creationDate": DATE, **item, **links}

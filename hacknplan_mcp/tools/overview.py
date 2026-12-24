@@ -8,7 +8,7 @@ from hacknplan_mcp.items import ITEM_KINDS, item_path, read_item
 from hacknplan_mcp.project import NAME_LISTS, Project
 from hacknplan_mcp.rendering import is_closed_stage, section
 from hacknplan_mcp.schema import string
-from hacknplan_mcp.text import format_period, join_parts, labeled, nested
+from hacknplan_mcp.text import format_amount, format_period, join_parts, labeled, nested
 from hacknplan_mcp.tools.inputs import (
     CHILD_ELEMENTS,
     DESIGN_ELEMENT,
@@ -110,6 +110,8 @@ def _introduce_container(
 def _describe_project(project: Project) -> list[str]:
     """List the names of everything in a project."""
     unit = "hours" if project.counts_hours else "points"
+    if project.hours_per_day:
+        unit += f" (one day in Hack'n'Plan has {format_amount(project.hours_per_day)})"
     stages = [
         f"{stage['name']} [closed]" if is_closed_stage(stage) else stage["name"]
         for stage in project.entries("stage")

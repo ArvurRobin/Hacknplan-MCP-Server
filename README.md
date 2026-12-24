@@ -2,7 +2,7 @@
 
 Lets your AI work with your Hack'n'Plan projects. It speaks the Model Context Protocol (MCP), an open standard, so you can use Claude, Mistral, Perplexity, Codex, Gemini CLI and others, even several at once. [Which AIs work](#which-ais-work) has the details, including why ChatGPT's website can't connect yet.
 
-The server runs on your own Linux server and sleeps when nobody needs it. This is version 1.6.0 ([what changed](CHANGELOG.md)).
+The server runs on your own Linux server and sleeps when nobody needs it. This is version 1.7.0 ([what changed](CHANGELOG.md)).
 
 ## Quick start (Ubuntu and Debian)
 
@@ -76,13 +76,24 @@ Your AI needs two things: it can use MCP servers over the internet ("remote" or 
 What your AI can do:
 
 - **Tasks and user stories:** find, read, create, change, duplicate, convert, put in order
-- **Inside of a task:** subtasks, comments, tags, members, dependencies, logged time
+- **Inside of a task:** subtasks, comments, tags, members, dependencies in both directions, logged time, the picture on the card
 - **Tags of a project:** create, rename, change the color
-- **Boards and milestones:** create, change, close, reopen, choose the default board
-- **Game design model:** read, create and change elements, comment on them
-- **Attachments:** open images and documents (read-only)
+- **Boards and milestones:** create, change, close, reopen, duplicate with all tasks, choose the default board. When a board is closed, its open tasks can move to another one.
+- **Calendar:** show the events between two days
+- **Game design model:** read it as an overview or as one long text, create, change, duplicate and reorder elements, comment on them, see their progress
+- **Attachments:** open images and documents
 - **Members:** invite somebody by email (nobody can be removed)
 - **Undo:** take back what was changed through this server
+
+These are switched off until you allow them under `[permissions]` in `config.ini`:
+
+| Setting | What your AI can do then |
+| --- | --- |
+| `attachments = write` | Attach new text files, images, PDF files and sounds |
+| `project_settings = write` | Change the description of the project, its stages, categories, importance levels and types of design elements |
+| `roles = write` | Create and change roles, and give them to members |
+| `new_projects = write` | Create projects |
+| `delete = yes` | Delete tasks, boards, milestones, design elements, tags, comments and logged time |
 
 ## Setup in detail
 
@@ -94,7 +105,7 @@ For the first try, create a throwaway project in Hack'n'Plan and enter its name 
 
 In Hack'n'Plan, click your picture, then **Settings > API > Create**. Name it `MCP server` and tick:
 
-- Projects: **Read** and **Admin** (Admin is needed for boards, milestones and invitations)
+- Projects: **Read** and **Admin** (Admin is needed for boards, milestones, invitations, roles and the project itself)
 - Work Items: **Read** and **Write**
 - Design Model: **Read** and **Write**
 
@@ -252,9 +263,11 @@ If you allow or forbid whole areas under `[permissions]`, start a new chat so th
 
 ## What keeps you safe
 
-- **Some things aren't possible at all**, because there is no code for them: deleting a project, removing a member, giving somebody admin rights, uploading or deleting attachments.
-- **No task, board, milestone, design element or tag is deleted** unless you change `delete` in `config.ini`.
-- **Undo.** The server remembers its last 200 changes. Ask your AI to take one back. If somebody changed the same thing since, it's left alone. A new story or design element isn't removed while it contains something that was added later, and a new tag isn't removed while tasks use it. With `delete = no`, new tasks, boards and so on stay in place, because removing them would mean deleting. Use `delete = undo` to allow that.
+- **Some things aren't possible at all**, because there is no code for them: deleting a project, removing a member, giving or taking away admin rights, changing a role that has admin rights.
+- **Nothing is deleted** unless you change `delete` in `config.ini`. The only exceptions are small things that the AI has added itself, such as a comment or an attachment: taking that back removes them again. If you allow deleting, the AI has to ask before it deletes a task with attachments.
+- **An update never gives your AI more power.** New abilities that reach far, such as changing roles, stay off until you allow them.
+- **Uploads can't leak files.** The AI has to send the content itself. It can't name a file on your server or an internet address. Programs and web pages are refused.
+- **Undo.** The server remembers its last 200 changes. Ask your AI to take one back. If somebody changed the same thing since, it's left alone. A new story or design element isn't removed while it contains something that was added later, and a new tag isn't removed while tasks use it. The same goes for new stages, categories, roles and so on. With `delete = no`, new tasks, boards and so on stay in place, because removing them would mean deleting. Use `delete = undo` to allow that.
 - **Typos do no harm.** All names are checked before the first change is made.
 - **Two locks, and a third if you want:** the server wants your secret key, and it runs as its own user that can only write its undo log. You can also [only let certain addresses in](#optional-only-let-certain-addresses-in).
 - **Strangers can't block the server or keep it awake.** The key is checked before the rest of a request is read, and every request has a time limit. Requests without the key don't delay its sleep. They are in the log, with their address.
@@ -295,7 +308,7 @@ These words appear everywhere in the code:
 
 | Word | What it means |
 | --- | --- |
-| item | A task, board, milestone, design element or tag. It's a dictionary, just as Hack'n'Plan has sent it. |
+| item | A task, board, milestone, design element, tag, stage, role and so on. It's a dictionary, just as Hack'n'Plan has sent it. |
 | kind | What sort of item it is, for example `"board"`. `ITEM_KINDS` in `items.py` lists all of them. |
 | fields | The values of an item, with the names that Hack'n'Plan uses, for example `{"stageId": 3}`. |
 | change | Everything that one call of a tool has changed. It has a number and can be taken back as a whole. |
@@ -309,7 +322,7 @@ These words appear everywhere in the code:
 | `application.py` | Reads `config.ini` again if it has changed, and runs the tool. |
 | `tools/` | What the AI can do, one file per topic. `registry.py` has the list of tools and checks permissions, `inputs.py` has what several tools share. |
 | `project.py` | Knows a project and finds names: boards, tags, members and so on. |
-| `items.py` | Reads and changes tasks, boards, milestones, design elements and tags. |
+| `items.py` | Reads and changes tasks, boards, milestones, design elements, tags and so on. |
 | `stories.py` | Makes sure that a task in a user story keeps its own board and design element. |
 | `changes.py` | Groups the steps of one change and records how to take it back. |
 | `undo_log.py`, `undo.py` | Store the recorded steps, and take them back. |
@@ -325,13 +338,13 @@ These help them:
 | `rendering.py`, `text.py` | Put tasks, dates, amounts and so on into words. |
 | `schema.py`, `matching.py`, `ordering.py` and others | Check inputs, find names, sort lists. |
 
-A good place to start is `tools/tags.py`, a short and complete tool. It checks the whole request first, then changes something inside of `with ChangeSet(project)`, and the undo works by itself.
+A good place to start is `tools/tags.py`, a short and complete tool. `tools/named_entries.py` does the part that tags have in common with stages, categories and roles. It checks the whole request first, then changes something inside of `with ChangeSet(project)`, and the undo works by itself.
 
 As an example, this happens when the AI renames a tag:
 
 1. `http_server.py` checks the key, and `protocol.py` finds out that the AI wants to call `save_tags`.
 2. `registry.py` checks the input, finds the project and calls the function `save_tags` in `tools/tags.py`.
-3. `save_tags` looks up the tag by its name (`project.py`) and makes sure that the new name is free.
+3. `save_tags` looks up the tag by its name (`project.py`) and makes sure that the new name is free. Both happen in `tools/named_entries.py`.
 4. `change.update(...)` compares old and new, sends what is different (`items.py`, `api_client.py`) and writes the old name to the undo log.
 5. `change.report(...)` returns the answer, with the number that `undo_change` needs.
 
@@ -359,7 +372,7 @@ The server should need as little memory and CPU time as possible. If you change 
 - **Read bit by bit, forget early.** Long lists of tasks, the undo log and Office files are read in small parts, and only what the answer needs is kept.
 - **Let another program do the heavy work.** Images, PDF and Office files are converted outside of the server. When that program ends, its memory is free.
 - **Ask Hack'n'Plan as rarely as possible.** Names are remembered for five minutes (`cache.py`). A request costs more time than everything the server does with the answer.
-- **Measure before you optimize.** At rest, the server needs about 12.5 MB, and 9 MB of that is Python itself. Clever code would save hardly anything, so readable code wins.
+- **Measure before you optimize.** At rest, the server needs about 13 MB, and 9 MB of that is Python itself. Clever code would save hardly anything, so readable code wins.
 
 ## If something doesn't work
 

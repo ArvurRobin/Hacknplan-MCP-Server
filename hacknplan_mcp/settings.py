@@ -27,6 +27,9 @@ PERMISSION_LEVELS = {
     "design_model": ("off", "read", "write"),
     "members": ("read", "write"),
     "attachments": ("off", "read", "write"),
+    "project_settings": ("read", "write"),
+    "roles": ("read", "write"),
+    "new_projects": ("off", "write"),
 }
 DELETE_MODES = ("no", "undo", "yes")
 
@@ -60,7 +63,9 @@ class Settings:
 
         # If a line is missing, the careful choice applies: only reading, no deleting
         self.permissions = {
-            area: self._choice("permissions", area, "read", levels)
+            area: self._choice(
+                "permissions", area, "read" if "read" in levels else "off", levels
+            )
             for area, levels in PERMISSION_LEVELS.items()
         }
         self.delete_mode = self._choice("permissions", "delete", "no", DELETE_MODES)

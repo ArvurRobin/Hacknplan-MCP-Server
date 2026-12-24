@@ -30,8 +30,8 @@ EXPLANATIONS = {
     401: "Hack'n'Plan doesn't accept the API key. Check api_key in config.ini.",
     403: (
         "Hack'n'Plan refused this. The API key or your role in the project doesn't "
-        "allow it. Changing boards, milestones and members needs a key with "
-        "'Projects: Admin'."
+        "allow it. Changing boards, milestones, members, roles and the project itself "
+        "needs a key with 'Projects: Admin'."
     ),
     404: "Hack'n'Plan can't find this. The id may be wrong, or it was deleted.",
 }

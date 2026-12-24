@@ -291,7 +291,7 @@ class TagTest(ToolTest):
     def test_tag_in_use_is_not_undone(self):
         task = self.api.add_task("Dragon")
         self.update_task(task, add_tags=["Art"])
-        with self.assertRaisesRegex(InvalidInputError, f"used by tasks: #{task}"):
+        with self.assertRaisesRegex(InvalidInputError, f"used by task #{task}"):
             self.run_tool("undo_change", change=1)
         self.run_tool("undo_change")
         self.run_tool("undo_change", change=1)
