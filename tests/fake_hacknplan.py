@@ -14,17 +14,24 @@ from hacknplan_mcp.api_client import HackNPlanApi, _decode_answer
 
 STORY_CATEGORY = 1
 CATEGORIES = {STORY_CATEGORY: "User story", 2: "Programming", 3: "Bug"}
-STAGES = {1: "Planned", 2: "Completed"}
+STAGES = {1: "Planned", 2: "Completed"}  # tasks in the second one are done
 BOARDS = {1: "Sprint", 2: "Release"}
 ELEMENT_TYPES = {1: "Object", 2: "System"}
 DATE = "2026-12-23T12:00:00Z"
 
 # Fields that a request sends as an id, and that an answer contains as an object
 LINKS = {
-    "categoryId": ("category", CATEGORIES),
-    "stageId": ("stage", STAGES),
-    "boardId": ("board", BOARDS),
-    "designElementTypeId": ("type", ELEMENT_TYPES),
+    "categoryId": ("category", "categories"),
+    "designElementTypeId": ("type", "designelementtypes"),
+    "importanceLevelId": ("importanceLevel", "importancelevels"),
+    "stageId": ("stage", "stages"),
+}
+# Names in a search -> names in a task
+TASK_FILTERS = {
+    "parentStoryId": "parentId",
+    "boardId": "boardId",
+    "stageId": "stageId",
+    "designElementId": "designElementId",
 }
 
 
@@ -39,17 +46,82 @@ class FakeHackNPlan(HackNPlanApi):
         self.subtasks: dict[int, list[dict]] = {}
         self.tags: dict[int, dict] = {}
         self.metrics: dict = {}
+        self.boards = {
+            key: {"boardId": key, "name": name, "milestoneId": None}
+            for key, name in BOARDS.items()
+        }
         self.attachments: list[dict] = []
+        self.entries: dict[str, list[dict]] = {}  # comments and logged time, by address
+        self.events: list[dict] = []
+        self.project: dict = {"description": "A game", "generalInfo": None}
+        self.queries: list[tuple[str, dict]] = []
+        self.members: list[dict] = []
+        level = {"importanceLevelId": 1, "name": "Normal", "isDefault": True}
+        self.lists = {
+            "categories": _names(CATEGORIES, "categoryId"),
+            "stages": [_show_stage(key) for key in STAGES],
+            "designelementtypes": _names(ELEMENT_TYPES, "designElementTypeId"),
+            "importancelevels": [level],
+            "roles": [],
+        }
+        self.design_access = _access(3, "Game design model", False)
+        self.category_access = [
+            {"categoryId": key, "canRead": True, "canUpdate": False, "canWrite": False}
+            for key in CATEGORIES
+        ]
+        self.sections = [_access(1, "Boards", True), _access(2, "Storage", False)]
+        self.new_projects: list[dict] = []
         self.stubborn_moves = 0  # so many moves of subtasks end at the bottom
         self.saves_changes = True
         self._last_id = 0
+        self._query: dict = {}
+        self._routes = {  # addresses, and who answers them
+            r"tags(?:/(\d+))?": self._answer_tags,
+            r"workitems/(\d+)/tags(?:/(\d+))?": self._answer_task_tags,
+            r"workitems/(\d+)/subtasks(?:/(\d+))?": self._answer_subtasks,
+            r"workitems/(\d+)/dependencies(?:/(\d+))?": self._answer_dependencies,
+            r"\w+/\d+/attachments(?:/(\d+))?": self._answer_attachments,
+            r"(\w+/\d+/(?:comments|worklogs))(?:/(\d+))?": self._answer_entries,
+            r"boards(?:/(\d+)(/closure)?)?": self._answer_boards,
+            f"({'|'.join(self.lists)})(?:/(\\d+))?": self._answer_lists,
+            r"users/(\d+)": self._answer_members,
+            r"(/projects(?:/1)?)": self._answer_projects,
+            r"designelements/\d+/metrics": self._answer_metrics,
+            r"workitems(?:/(\d+))?": self._answer_tasks,
+            r"designelements(?:/(\d+))?": self._answer_elements,
+        }
 
     def request(self, method: str, path: str, body: object = None):
         """Answer the way the real API does, errors included."""
         address, _, query = path.partition("?")
         address = address.replace("/projects/1/", "")
+        self.queries.append((address, dict(parse_qsl(query))))
         status, answer = self._answer(method, address, dict(parse_qsl(query)), body)
         return _decode_answer(status, json.dumps(answer).encode())
+
+    def upload(self, path: str, name: str, file_type: str, data: bytes):
+        """Attach a file. The answer isn't used."""
+        file = {"name": name, "size": len(data) // 1024, "url": file_type}
+        self.attach(file)
+
+    def attach(self, file: dict) -> int:
+        """Attach a file to all tasks and design elements."""
+        entry = {
+            "attachmentId": self._new_id(),
+            "file": file,
+            "isCardPicture": False,
+            "creationDate": DATE,
+        }
+        self.attachments.append(entry)
+        return entry["attachmentId"]
+
+    def add_entry(self, address: str, author: str = "anna", **fields) -> int:
+        """Put a comment or logged time somewhere: 'workitems/1/comments'."""
+        id_field = "commentId" if address.endswith("comments") else "workLogId"
+        entry = {id_field: self._new_id(), "creationDate": DATE, **fields}
+        entry["user"] = {"id": len(author), "username": author}
+        self.entries.setdefault(address, []).append(entry)
+        return entry[id_field]
 
     def add_task(self, title: str, **fields) -> int:
         """Put a task into the project, as if somebody did it in the browser."""
@@ -93,38 +165,146 @@ class FakeHackNPlan(HackNPlanApi):
         """Choose who answers a request."""
         lists = {
             "/projects": [{"id": 1, "name": "Test", "costMetric": "hours"}],
-            "categories": _names(CATEGORIES, "categoryId"),
-            "stages": _names(STAGES, "stageId"),
-            "designelementtypes": _names(ELEMENT_TYPES, "designElementTypeId"),
-            "importancelevels": [{"importanceLevelId": 1, "name": "Normal"}],
-            "users": [],
-            "roles": [],
+            "users": self.members,
             "milestones": [],
-            "boards": _names(BOARDS, "boardId"),
-            "boards/1": {"boardId": 1, "name": "Sprint"},
             "boards/1/metrics": self.metrics,
+            "/projects/1": {"id": 1, "name": "Test", **self.project},
+            "/users/me": {"id": 5, "username": "robin"},
+            "events": self.events,
         }
         if method == "GET" and path in lists:
             return 200, lists[path]
-        match = re.fullmatch(r"tags(?:/(\d+))?", path)
-        if match:
-            return self._answer_tags(method, match.group(1), body)
-        match = re.fullmatch(r"workitems/(\d+)/tags(?:/(\d+))?", path)
-        if match:
-            return self._answer_task_tags(method, *match.groups(), body)
-        match = re.fullmatch(r"workitems/(\d+)/subtasks(?:/(\d+))?", path)
-        if match:
-            return self._answer_subtasks(method, *match.groups(), body)
-        if re.fullmatch(r"workitems/\d+/attachments", path):
+        self._query = query
+        for pattern, answer in self._routes.items():
+            match = re.fullmatch(pattern, path)
+            if match:
+                return answer(method, *match.groups(), body)
+        raise AssertionError(f"The imitation doesn't know {method} {path}")
+
+    def _answer_projects(self, method, path, body) -> tuple:
+        """Create a project or change the only one."""
+        if path == "/projects":
+            assert method == "POST"
+            self.new_projects.append(body)
+            return 201, {"id": 100 + len(self.new_projects), **body}
+        assert method == "PATCH"
+        self.project.update(body)
+        return 200, None
+
+    def _answer_members(self, method, user_id, body) -> tuple:
+        """Give a member another role."""
+        assert (method, list(body)) == ("PATCH", ["roleId"])
+        (role,) = [r for r in self.lists["roles"] if r["roleId"] == body["roleId"]]
+        for member in self.members:
+            if member["user"]["id"] == int(user_id):
+                member["role"] = role
+        return 200, None
+
+    def _answer_lists(self, method, name, entry_id, body) -> tuple:
+        """Answer requests about stages, categories, roles and so on."""
+        entries = self.lists[name]
+        if method == "GET":
+            assert entry_id is None
+            return 200, entries
+        id_field = next(field for field in entries[0] if field.endswith("Id"))
+        if method == "POST":
+            entries.append({id_field: self._new_id() + 1000, **body})
+            return 201, entries[-1]
+        (entry,) = [e for e in entries if e[id_field] == int(entry_id)]
+        if method == "DELETE":
+            entries.remove(entry)
+            return 200, None
+        if body.get("isDefault"):
+            for other in entries:
+                other["isDefault"] = False
+        permissions = body.pop("permissions", None)
+        entry.update(body)
+        return 200, self._change_role(permissions) if name == "roles" else entry
+
+    def _change_role(self, permissions: dict | None) -> dict:
+        """All roles share the same rights here. Only this answer shows them."""
+        if permissions:
+            assert set(permissions) == {
+                "categoryPermissions",
+                "gameDesignModelPermissions",
+                "featurePermissions",
+            }
+            self.category_access = permissions["categoryPermissions"]
+            self.design_access = permissions["gameDesignModelPermissions"]
+            self.sections = permissions["featurePermissions"]
+        return {
+            "categoryAccess": self.category_access,
+            "designAccess": self.design_access,
+            "featureAccess": self.sections,
+        }
+
+    def _answer_metrics(self, _method, _body) -> tuple:
+        """The numbers of design elements are chosen by the test, like all others."""
+        return 200, self.metrics
+
+    def _answer_attachments(self, method, attachment_id, _body) -> tuple:
+        """The same request chooses a card picture and takes it off again."""
+        if method == "GET":
             return 200, self.attachments
-        if re.fullmatch(r"workitems/\d+/(comments|dependencies)", path):
-            return 200, {"commentId": 1} if method == "POST" else []
-        match = re.fullmatch(r"(workitems|designelements)(?:/(\d+))?", path)
-        assert match, f"The imitation doesn't know {method} {path}"
-        kind, item_id = match.groups()
-        if kind == "workitems":
-            return self._answer_tasks(method, item_id, query, body)
-        return self._answer_elements(method, item_id, body)
+        chosen = int(attachment_id)
+        if method == "DELETE":
+            self.attachments = [
+                entry for entry in self.attachments if entry["attachmentId"] != chosen
+            ]
+        for entry in self.attachments:
+            is_chosen = entry["attachmentId"] == chosen
+            entry["isCardPicture"] = is_chosen and not entry["isCardPicture"]
+        return 200, None
+
+    def _answer_entries(self, method, address, entry_id, body) -> tuple:
+        """Answer requests about comments and logged time."""
+        # The address for deleting comments of design elements lacks an 's'
+        address = address.replace("designelement/", "designelements/")
+        entries = self.entries.setdefault(address, [])
+        if method == "GET":
+            return 200, entries
+        if method == "POST":
+            fields = body if isinstance(body, dict) else {"text": body}
+            self.add_entry(address, "robin", **fields)
+            return 201, entries[-1]
+        assert method == "DELETE"
+        self.entries[address] = [
+            e
+            for e in entries
+            if int(entry_id) not in (e.get("commentId"), e.get("workLogId"))
+        ]
+        return 200, None
+
+    def _answer_dependencies(self, method, task_id, required_id, body) -> tuple:
+        """An answer has the tasks that must be done first, never the ones that wait."""
+        required_ids = self.tasks[int(task_id)].setdefault("dependencyIds", [])
+        if method == "GET":
+            return 200, [{"workItem": self._show_task(key)} for key in required_ids]
+        if method == "POST":
+            required_ids.append(body)
+        else:
+            required_ids.remove(int(required_id))
+        return 200, None
+
+    def _answer_boards(self, method, board_id, closure, body) -> tuple:
+        """Answer requests about boards. Their tasks stay when a board is deleted."""
+        if board_id is None and method == "GET":
+            return 200, list(self.boards.values())
+        if board_id is None:
+            new_id = self._new_id()
+            self.boards[new_id] = {"boardId": new_id, "milestoneId": None, **body}
+            return 201, self.boards[new_id]
+        board = self.boards.get(int(board_id))
+        if board is None:
+            return 404, None
+        if closure:
+            assert body in (None, {"closeTasks": False})
+            board["closingDate"] = DATE if method == "POST" else None
+        elif method == "DELETE":
+            del self.boards[int(board_id)]
+        elif method != "GET":
+            board.update(body)
+        return 200, board
 
     def _answer_tags(self, method, tag_id, body) -> tuple:
         """There is no request for a single tag."""
@@ -182,21 +362,26 @@ class FakeHackNPlan(HackNPlanApi):
             entry.update(body)
         return 200, None
 
-    def _answer_tasks(self, method, task_id, query, body) -> tuple:
+    def _answer_tasks(self, method, task_id, body) -> tuple:
         """Answer requests about tasks. Deleting a story deletes its tasks."""
+        query = self._query
         if task_id is None and method == "GET":
-            story = int(query.get("parentStoryId", 0))
             tasks = [
                 self._show_task(key)
                 for key, task in self.tasks.items()
-                if not story or task["parentId"] == story
+                if all(
+                    (task.get(field) or 0) == int(query[name])
+                    for name, field in TASK_FILTERS.items()
+                    if name in query
+                )
             ]
             # Sorting by the last change sorts by the number instead
             tasks.sort(
                 key=lambda task: task["workItemId"],
                 reverse=query.get("sortMode") == "desc",
             )
-            return 200, tasks[int(query.get("offset", 0)) :]
+            offset = int(query.get("offset", 0))
+            return 200, tasks[offset : offset + int(query.get("limit", 20))]
         if task_id is None:
             return 200, self._show_task(self.add_task(**self._with_place(body)))
         task_id = int(task_id)
@@ -264,7 +449,9 @@ class FakeHackNPlan(HackNPlanApi):
         return 200, self._show_element(element_id) if method == "GET" else None
 
     def _show_task(self, task_id: int) -> dict:
-        task = _with_links(self.tasks[task_id])
+        task = self._with_links(self.tasks[task_id])
+        board = self.boards.get(task.get("boardId"))  # tests can create new ones
+        task["board"] = board
         tags = [{"tagId": key, **self.tags[key]} for key in task["tagIds"]]
         parent_id = task["parentId"]
         element_id = task.get("designElementId")
@@ -275,24 +462,43 @@ class FakeHackNPlan(HackNPlanApi):
             "parentStoryId": parent_id,
             "tags": tags,
             "designElement": element,
+            "hasDependencies": bool(task.get("dependencyIds")),
         }
 
+    def _with_links(self, item: dict) -> dict:
+        """Replace ids by objects."""
+        links = {}
+        for id_field, (key, list_name) in LINKS.items():
+            for entry in self.lists[list_name]:
+                if entry[id_field] == item.get(id_field):
+                    links[key] = entry
+        return {"creationDate": DATE, **item, **links}
+
     def _show_element(self, element_id: int) -> dict:
-        element = _with_links(self.elements[element_id])
+        element = self._with_links(self.elements[element_id])
         parent = {"designElementId": element["parentId"]}
-        return {**element, "designElementId": element_id, "parent": parent}
+        tasks = [
+            t for t in self.tasks.values() if t.get("designElementId") == element_id
+        ]
+        return {
+            **element,
+            "designElementId": element_id,
+            "parent": parent,
+            "totalWorkItemCount": len(tasks),
+        }
+
+
+def _access(section_id: int, name: str, can_write: bool) -> dict:
+    """Return the rights for a section of the project that can be read."""
+    return {"id": section_id, "name": name, "canRead": True, "canWrite": can_write}
+
+
+def _show_stage(stage_id: int) -> dict:
+    """Return a stage. Only the last one closes tasks."""
+    status = "closed" if stage_id == len(STAGES) else "created"
+    return {"stageId": stage_id, "name": STAGES[stage_id], "status": status}
 
 
 def _names(names: dict[int, str], id_field: str) -> list[dict]:
     """Build a list of categories, stages and so on."""
     return [{id_field: key, "name": name} for key, name in names.items()]
-
-
-def _with_links(item: dict) -> dict:
-    """Replace ids by objects."""
-    links = {
-        key: {field: item[field], "name": names[item[field]]}
-        for field, (key, names) in LINKS.items()
-        if item.get(field)
-    }
-    return {**item, **links, "creationDate": DATE}

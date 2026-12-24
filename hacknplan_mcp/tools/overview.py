@@ -6,10 +6,14 @@ from hacknplan_mcp.context import Context
 from hacknplan_mcp.errors import InvalidInputError
 from hacknplan_mcp.items import ITEM_KINDS, item_path, read_item
 from hacknplan_mcp.project import NAME_LISTS, Project
-from hacknplan_mcp.rendering import is_closed_stage
+from hacknplan_mcp.rendering import is_closed_stage, section
 from hacknplan_mcp.schema import string
-from hacknplan_mcp.text import format_period, join_parts, labeled, nested
-from hacknplan_mcp.tools.inputs import DESIGN_ELEMENT, find_design_element
+from hacknplan_mcp.text import format_amount, format_period, join_parts, labeled, nested
+from hacknplan_mcp.tools.inputs import (
+    CHILD_ELEMENTS,
+    DESIGN_ELEMENT,
+    find_design_element,
+)
 from hacknplan_mcp.tools.registry import PROJECT_INPUT, Tool
 
 
@@ -37,21 +41,34 @@ def get_project(context: Context, project: str = "") -> str:
 
 @Tool(
     title="Show progress",
-    inputs={"board": string(), "milestone": string(), "design_element": DESIGN_ELEMENT},
+    inputs={
+        "board": string(),
+        "milestone": string(),
+        "design_element": DESIGN_ELEMENT,
+        "include_child_elements": CHILD_ELEMENTS,
+    },
 )
 def get_progress(
-    project: Project, board: str = "", milestone: str = "", design_element: str = ""
+    project: Project,
+    board: str = "",
+    milestone: str = "",
+    design_element: str = "",
+    include_child_elements: bool = False,
 ) -> str:
     """Show done and open tasks with their estimated, logged and remaining time.
 
     Covers the whole project, or one board, milestone or design element.
     """
+    options = {}
     if sum(map(bool, (board, milestone, design_element))) > 1:
         raise InvalidInputError(
             "Ask for one board, milestone or design element at a time."
         )
     if design_element:
         path, lines = _introduce_design_element(project, design_element)
+        if include_child_elements:
+            options = {"includeChildren": True}
+            lines[0] += " (with everything inside of it)"
     elif board:
         path, lines = _introduce_container(project, "board", board)
     elif milestone:
@@ -59,7 +76,7 @@ def get_progress(
     else:
         path, lines = project.path, [project.name]
 
-    metrics = project.api.get(f"{path}/metrics")
+    metrics = project.api.get(f"{path}/metrics", **options)
     lines.append(_describe_metrics(project, metrics))
     for category in metrics.get("categories") or []:
         if _count_tasks(category):
@@ -93,6 +110,8 @@ def _introduce_container(
 def _describe_project(project: Project) -> list[str]:
     """List the names of everything in a project."""
     unit = "hours" if project.counts_hours else "points"
+    if project.hours_per_day:
+        unit += f" (one day in Hack'n'Plan has {format_amount(project.hours_per_day)})"
     stages = [
         f"{stage['name']} [closed]" if is_closed_stage(stage) else stage["name"]
         for stage in project.entries("stage")
@@ -111,6 +130,9 @@ def _describe_project(project: Project) -> list[str]:
         f"Members: {', '.join(_describe_members(project))}",
         f"Roles: {_names(project, 'role')}",
     ]
+    details = project.api.get(project.path)  # not in the cache, only names belong there
+    lines += section("Description", [details.get("description")])
+    lines += section("General info", [details.get("generalInfo")])
     if project.settings.can_read("milestones"):
         lines += ["", "Milestones:", *_describe_containers(project, "milestone")]
     if project.settings.can_read("boards"):

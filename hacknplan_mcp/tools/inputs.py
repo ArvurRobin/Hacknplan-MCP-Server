@@ -5,11 +5,12 @@ from __future__ import annotations
 from hacknplan_mcp.errors import InvalidInputError
 from hacknplan_mcp.items import read_item
 from hacknplan_mcp.project import Project
-from hacknplan_mcp.schema import integer, string
+from hacknplan_mcp.schema import boolean, integer, string
 from hacknplan_mcp.text import normalize, parse_date
 
 DATE = string("YYYY-MM-DD")
 DESIGN_ELEMENT = string("Name, id or path like 'Weapons > Rifle'")
+CHILD_ELEMENTS = boolean("Also what is inside of the design element")
 
 # The task or design element that a tool works with
 TARGET_INPUTS = {"task": integer("Task number"), "design_element": DESIGN_ELEMENT}
@@ -66,6 +67,8 @@ def translate_details(kind: str, details: dict) -> dict:
         # Hack'n'Plan calls the text of a milestone 'general info'
         field = "generalInfo" if kind == "milestone" else "description"
         fields[field] = details["description"]
+    if "info" in details:  # boards have this in addition to their description
+        fields["generalInfo"] = details["info"]
     if "start_date" in details:
         fields["startDate"] = parse_date(details["start_date"])
     if "due_date" in details:

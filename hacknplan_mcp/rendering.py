@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from collections.abc import Sequence
+
 from hacknplan_mcp.project import Project
 from hacknplan_mcp.text import format_amount, format_date, join_parts, labeled, nested
 
@@ -49,9 +51,10 @@ def describe_task(project: Project, task: dict) -> str:
     )
 
 
-def section(title: str, lines: list[str]) -> list[str]:
+def section(title: str, lines: Sequence[str | None]) -> list[str]:
     """Return a part of an answer with its title, or nothing if there are no lines."""
-    return [f"{title}:", *lines] if lines else []
+    written_lines = [line for line in lines if line]
+    return [f"{title}:", *written_lines] if written_lines else []
 
 
 def author_of(entry: dict) -> dict:

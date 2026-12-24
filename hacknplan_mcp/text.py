@@ -7,6 +7,8 @@ import datetime
 from hacknplan_mcp.errors import InvalidInputError
 from hacknplan_mcp.type_hints import Any
 
+MAX_TEXT_LENGTH = 50_000  # characters in one answer
+
 
 def normalize(text: object) -> str:
     """Prepare a name for comparing: upper case and extra spaces don't matter."""
@@ -62,6 +64,30 @@ def parse_date(text: str) -> str | None:
     except ValueError:
         raise InvalidInputError(f"'{text}' is not a date. Use YYYY-MM-DD.") from None
     return f"{date.isoformat()}T12:00:00Z"
+
+
+def day_limits(date: str) -> tuple[str, str]:
+    """Return when a day like '2027-01-31' begins and ends in the user's time zone."""
+    beginning = datetime.datetime.fromisoformat(date).astimezone()
+    end = (beginning + datetime.timedelta(days=1)).replace(tzinfo=None).astimezone()
+    end -= datetime.timedelta(seconds=1)
+    utc = datetime.timezone.utc
+    return (
+        f"{beginning.astimezone(utc):%Y-%m-%dT%H:%M:%SZ}",
+        f"{end.astimezone(utc):%Y-%m-%dT%H:%M:%SZ}",
+    )
+
+
+def text_page(title: str, text: str, start: int) -> str:
+    """Return as much of a text as fits into one answer."""
+    end = start + MAX_TEXT_LENGTH
+    if len(text) <= MAX_TEXT_LENGTH:
+        return f"{title}:\n{text}"
+    page = f"{title}, characters {start} to {min(end, len(text))} of {len(text)}:\n"
+    page += text[start:end]
+    if end < len(text):
+        page += f"\n[Continue with start={end}]"
+    return page
 
 
 def format_date(timestamp: str | None) -> str:

@@ -6,7 +6,7 @@ from collections import namedtuple
 from collections.abc import Iterator
 
 from hacknplan_mcp.cache import ExpiringCache
-from hacknplan_mcp.design_tree import DesignElement, build_design_tree
+from hacknplan_mcp.design_tree import DesignElement, build_design_tree, find_branch
 from hacknplan_mcp.errors import InvalidInputError
 from hacknplan_mcp.matching import find_match
 from hacknplan_mcp.text import format_amount, normalize
@@ -42,7 +42,11 @@ class Project:
         self.name = data["name"]
         self.path = f"/projects/{self.id}"
         self.is_closed = bool(data.get("closingDate"))
-        self.counts_hours = "hour" in str(data.get("costMetric")).lower()
+        cost_metric = str(data.get("costMetric")).lower()
+        # A project can also count in days, but those are only shown to people. The API
+        # still has hours
+        self.hours_per_day = data.get("hoursPerDay") if "day" in cost_metric else None
+        self.counts_hours = "hour" in cost_metric or "day" in cost_metric
         self._unit = "h" if self.counts_hours else "pt"
         self.undo_log = context.undo_log
         self._cache = ExpiringCache()
@@ -135,6 +139,10 @@ class Project:
             if element.id == element_id:
                 return element
         raise InvalidInputError(f"There is no design element with the id {element_id}.")
+
+    def design_branch(self, element_id: int) -> list[DesignElement]:
+        """Return an element and everything inside of it, in the order of the tree."""
+        return find_branch(self.design_elements(), element_id)
 
     def design_element_id(self, wanted: str) -> int | None:
         """Find an element by name, id or path, for example 'Weapons > Rifle'."""

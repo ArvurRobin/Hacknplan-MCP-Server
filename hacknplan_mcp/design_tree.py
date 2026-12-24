@@ -6,9 +6,10 @@ from collections import namedtuple
 
 from hacknplan_mcp.text import format_period, nested
 
-# 'path' has the names of all elements from the top down to this one
+# 'path' has the names of all elements from the top down to this one. 'index' says where
+# the element is among its neighbors
 DesignElement = namedtuple(
-    "DesignElement", "id name type parent_id path period total_tasks closed_tasks"
+    "DesignElement", "id name type parent_id path index period total_tasks closed_tasks"
 )
 
 
@@ -52,7 +53,7 @@ def _elements_below(
 ) -> list[DesignElement]:
     """Return everything inside of an element, each child followed by its contents."""
     elements = []
-    for entry in children.get(parent_id, []):
+    for entry in sorted(children.get(parent_id, []), key=_index_of):
         name = entry.get("name") or ""
         element = DesignElement(
             id=entry["designElementId"],
@@ -60,9 +61,26 @@ def _elements_below(
             type=nested(entry, "type", "name"),
             parent_id=parent_id,
             path=(*parent_path, name),
+            index=_index_of(entry),
             period=format_period(entry),
             total_tasks=entry.get("totalWorkItemCount") or 0,
             closed_tasks=entry.get("closedWorkItemCount") or 0,
         )
         elements += [element, *_elements_below(element.id, element.path, children)]
     return elements
+
+
+def _index_of(entry: dict) -> int:
+    """Return where an element is among its neighbors."""
+    return entry.get("index") or 0
+
+
+def find_branch(elements: list[DesignElement], element_id: int) -> list[DesignElement]:
+    """Return an element and everything inside of it, in the order of the tree."""
+    branch_ids = {element_id}
+    branch = []
+    for element in elements:  # parents always come before their children
+        if element.id in branch_ids or element.parent_id in branch_ids:
+            branch_ids.add(element.id)
+            branch.append(element)
+    return branch

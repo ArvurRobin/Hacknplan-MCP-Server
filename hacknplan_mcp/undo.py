@@ -5,16 +5,21 @@ function for each type, marked with @undoes. Most of these functions are next to
 code that makes the change:
 
     call              send this request                       (here)
-    set               write the old values of an item back    (here)
-    subtask           put the old title or state back         (tools/subtasks.py)
-    deleted_subtask   create the subtask again                (tools/subtasks.py)
-    subtask_order     restore the order                       (tools/subtasks.py)
-    card_order        restore the order                       (tools/cards.py)
-    comment           put the old text back                   (tools/comments.py)
-    time_entry        put the old value back                  (tools/time_tracking.py)
-    closed            close or reopen a board or milestone    (tools/planning.py)
-    default_board     choose the old default board again      (tools/planning.py)
-    deleted_item      create the item again                   (tools/deletion.py)
+    set               write the old values of an item back   (here)
+    subtask           put the old title or state back        (tools/subtasks.py)
+    deleted_subtask   create the subtask again               (tools/subtasks.py)
+    subtask_order     restore the order                      (tools/subtasks.py)
+    card_order        restore the order                      (tools/cards.py)
+    comment           put the old text back                  (tools/comments.py)
+    time_entry        put the old value back                 (tools/time_tracking.py)
+    closed            close or reopen a board or milestone   (tools/planning.py)
+    default_board     choose the old default board again     (tools/planning.py)
+    element_order     restore the order                      (tools/design_order.py)
+    card_picture      show the old picture again             (tools/attachments.py)
+    project_texts     put the old texts back                 (tools/project_settings.py)
+    role_access       give a role its old rights back        (tools/roles.py)
+    member_role       give a member the old role back        (tools/roles.py)
+    deleted_item      create the item again                  (tools/deletion.py)
 
 Steps of older versions stay in the log, so their keys must not be renamed.
 """
@@ -25,9 +30,9 @@ from collections.abc import Callable
 
 from hacknplan_mcp.errors import ConflictError, NotFoundError
 from hacknplan_mcp.items import (
-    FIELD_LABELS,
     current_fields,
     describe_field,
+    field_label,
     find_differences,
     is_same_value,
     item_label,
@@ -98,7 +103,7 @@ def _restore_fields(project: Project, step: dict, _text: str) -> str:
         if is_same_value(field, current.get(field), value):
             old_values[field] = step["old"].get(field)
         else:
-            changed_since.append(FIELD_LABELS[field])
+            changed_since.append(field_label(kind, field))
 
     _, restored = find_differences(project, kind, item, old_values)
     notes = [

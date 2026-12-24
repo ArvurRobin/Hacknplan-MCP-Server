@@ -6,9 +6,10 @@ import time
 
 from hacknplan_mcp.context import Context
 from hacknplan_mcp.errors import InvalidInputError, NotFoundError
-from hacknplan_mcp.items import ITEM_KINDS
+from hacknplan_mcp.items import ITEM_KINDS, KINDS_IN_SHORT_LISTS
 from hacknplan_mcp.project import Project
 from hacknplan_mcp.schema import integer
+from hacknplan_mcp.text import nested
 from hacknplan_mcp.tools.registry import Tool
 from hacknplan_mcp.tools.task_filter import tasks_with_tag
 from hacknplan_mcp.undo import take_back
@@ -17,6 +18,15 @@ from hacknplan_mcp.undo_log import RecordedChange
 SHOWN_STEPS = 5
 ONE_DAY = 24 * 60 * 60
 MAX_CONTENTS = 200
+
+# Changes that don't belong to an item -> their area in [permissions]
+OTHER_AREAS = {"project": "project_settings", "member": "roles"}
+# New entries of these lists can only be removed while no task uses them
+TASK_FILTERS = {
+    "stage": "stageId",
+    "category": "categoryId",
+    "importance level": "importanceLevelId",
+}
 
 
 @Tool(
@@ -133,6 +143,8 @@ def _check_permission(project: Project, entry: dict) -> None:
     kind, _, _ = entry["item"].rpartition(" ")
     if kind in ITEM_KINDS:
         project.settings.require_write(ITEM_KINDS[kind].area)
+    elif kind in OTHER_AREAS:
+        project.settings.require_write(OTHER_AREAS[kind])
 
 
 def _is_new_item(entry: dict) -> bool:
@@ -177,8 +189,8 @@ def _check_nothing_was_added(project: Project, new_items: list[dict]) -> None:
     project.forget("design element")
     for entry in new_items:
         kind, _, item_id = entry["item"].rpartition(" ")
-        if kind == "tag":
-            _check_tag_is_unused(project, int(item_id))
+        if kind in KINDS_IN_SHORT_LISTS:
+            _check_is_unused(project, kind, int(item_id))
             continue
         added = [
             f"{name} (#{content_id})"
@@ -193,14 +205,34 @@ def _check_nothing_was_added(project: Project, new_items: list[dict]) -> None:
             )
 
 
-def _check_tag_is_unused(project: Project, tag_id: int) -> None:
-    """Protect a new tag that is in use by now. All tasks would lose it."""
-    numbers = [f"#{task_id}" for task_id in tasks_with_tag(project, tag_id)]
-    if numbers:
+def _check_is_unused(project: Project, kind: str, item_id: int) -> None:
+    """Protect a new tag, stage, role and so on that is in use by now."""
+    users = _users_of(project, kind, item_id)
+    if users:
         raise InvalidInputError(
-            f"Tag #{tag_id} is used by tasks: {', '.join(numbers[:50])}. They would "
-            "lose it. Remove it from them first."
+            f"{kind.capitalize()} #{item_id} is used by {', '.join(users[:50])}. "
+            "Change that first."
         )
+
+
+def _users_of(project: Project, kind: str, item_id: int) -> list[str]:
+    """Name everything that uses a tag, stage, role and so on."""
+    if kind == "role":
+        project.forget("members")
+        return [
+            member["user"]["username"]
+            for member in project.members()
+            if nested(member, "role", "roleId") == item_id
+        ]
+    if kind == "design element type":
+        name = project.name_of(kind, item_id)
+        return [e.name for e in project.design_elements() if e.type == name]
+    if kind == "tag":
+        numbers = tasks_with_tag(project, item_id)
+    else:
+        tasks = project.tasks(MAX_CONTENTS, **{TASK_FILTERS[kind]: item_id})
+        numbers = [task["workItemId"] for task in tasks]
+    return [f"task #{number}" for number in numbers]
 
 
 def _contents(project: Project, kind: str, item_id: int) -> list[tuple[int, str]]:

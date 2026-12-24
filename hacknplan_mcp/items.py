@@ -1,4 +1,4 @@
-"""Reads and changes tasks, boards, milestones, design elements and tags.
+"""Reads and changes tasks, boards, milestones, design elements, tags and so on.
 
 All of them are called items here, and most functions work with every kind. The 'kind'
 is one of the keys of ITEM_KINDS, for example "board". An item itself is a dictionary,
@@ -44,7 +44,26 @@ ITEM_KINDS = {
         deletion_body={"deleteWorkItems": False},
     ),
     "tag": ItemKind("tasks", "tags", "tagId", "name"),
+    "stage": ItemKind("project_settings", "stages", "stageId", "name"),
+    "category": ItemKind("project_settings", "categories", "categoryId", "name"),
+    "importance level": ItemKind(
+        "project_settings", "importancelevels", "importanceLevelId", "name"
+    ),
+    "design element type": ItemKind(
+        "project_settings", "designelementtypes", "designElementTypeId", "name"
+    ),
+    "role": ItemKind("roles", "roles", "roleId", "name"),
 }
+# Hack'n'Plan can't return a single tag. The other lists are short as well, so their
+# entries are looked up in the list, too
+KINDS_IN_SHORT_LISTS = (
+    "tag",
+    "stage",
+    "category",
+    "importance level",
+    "design element type",
+    "role",
+)
 
 # Fields with the same name in an answer and in a change (see current_fields)
 DATES = ("startDate", "dueDate")
@@ -54,6 +73,11 @@ PLAIN_FIELDS = {
     "milestone": ("name", "generalInfo", *DATES),
     "design element": ("name", "description", "index", *DATES),
     "tag": ("name", "color", "icon", "displayIconOnly"),
+    "stage": ("name", "color", "icon", "status", "isUnblocker"),
+    "category": ("name", "color", "icon"),
+    "importance level": ("name", "color", "icon", "isDefault"),
+    "design element type": ("name",),
+    "role": ("name",),
 }
 
 FIELD_LABELS = {
@@ -74,6 +98,9 @@ FIELD_LABELS = {
     "parentId": "parent",
     "isStory": "user story",
     "color": "color",
+    "status": "status",
+    "isUnblocker": "unblocks other tasks",
+    "isDefault": "preselected",
 }
 
 # Fields that contain an id, and the list in which its name can be found
@@ -108,12 +135,12 @@ def item_path(project: Project, kind: str, *parts: int | str) -> str:
 
 def read_item(project: Project, kind: str, item_id: int) -> dict:
     """Read one item."""
-    if kind == "tag":  # Hack'n'Plan only hands out the whole list
-        project.forget("tag")
-        for tag in project.entries("tag"):
-            if tag["tagId"] == item_id:
-                return tag
-        raise NotFoundError(f"There is no tag #{item_id} in {project.name}.")
+    if kind in KINDS_IN_SHORT_LISTS:
+        project.forget(kind)
+        for entry in project.entries(kind):
+            if id_of_item(kind, entry) == item_id:
+                return entry
+        raise NotFoundError(f"There is no {kind} #{item_id} in {project.name}.")
     try:
         return project.api.get(item_path(project, kind, item_id))
     except NotFoundError:
@@ -261,9 +288,16 @@ def is_same_value(field: str, first: Any, second: Any) -> bool:
     return (first or None) == (second or None)
 
 
+def field_label(kind: str, field: str) -> str:
+    """Return what people call a field. Boards have a description and general info."""
+    if kind == "board" and field == "generalInfo":
+        return "general info"
+    return FIELD_LABELS[field]
+
+
 def describe_field(project: Project, kind: str, field: str, value: object) -> str:
     """Put a field and its new value in words, for example 'stage: In progress'."""
-    label = FIELD_LABELS[field]
+    label = field_label(kind, field)
     if field == "isStory":
         return "converted to a user story" if value else "converted to a task"
     if field in ("description", "generalInfo"):  # usually too long to be repeated
@@ -277,6 +311,8 @@ def _describe_value(project: Project, kind: str, field: str, value: Any) -> str:
     """Write a value the way people know it: names instead of ids."""
     if field == "estimatedCost":
         return project.effort(value)
+    if isinstance(value, bool):
+        return "yes" if value else "no"
     if not value:
         return "backlog" if field == "boardId" else "none"
     if field.endswith("Date"):

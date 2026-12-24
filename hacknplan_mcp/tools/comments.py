@@ -1,4 +1,4 @@
-"""Comments on tasks and design elements."""
+"""Comments on tasks and design elements: writing, editing, deleting, listing."""
 
 from __future__ import annotations
 
@@ -66,14 +66,54 @@ def add_comment(change: ChangeSet, kind: str, item: dict, text: str) -> int:
     item_id = id_of_item(kind, item)
     path = item_path(project, kind, item_id, "comments")
     comment_id = project.api.post(path, text)["commentId"]
-    # For design elements the API spells this one address without an 's'
-    deletion_path = path.replace("/designelements/", "/designelement/")
     change.record(
         f"{kind} {item_id}",
         f"Comment {comment_id} added to {item_label(kind, item)}",
-        {"call": "DELETE", "path": f"{deletion_path}/{comment_id}"},
+        {"call": "DELETE", "path": f"{_deletion_path(path)}/{comment_id}"},
     )
     return comment_id
+
+
+def delete_comment(
+    project: Project, task: int | None, design_element: str | None, comment_id: int
+) -> str:
+    """Delete a comment. Taking that back writes its text again as a new comment."""
+    kind, item = find_target(project, task, design_element)
+    project.settings.require_write(ITEM_KINDS[kind].area)
+    comment = _find_comment(project, kind, item, comment_id)
+    if comment.get("workLog"):
+        raise InvalidInputError(
+            f"Comment {comment_id} belongs to logged time. Delete the time entry "
+            f"{comment['workLog']['workLogId']} instead."
+        )
+    item_id = id_of_item(kind, item)
+    path = item_path(project, kind, item_id, "comments")
+    text = f"Deleted comment {comment_id} from {item_label(kind, item)}"
+    undo_steps = [
+        {"call": "POST", "path": path, "body": part} for part in repeat_comment(comment)
+    ]
+    with ChangeSet(project) as change:
+        project.api.delete(f"{_deletion_path(path)}/{comment_id}")
+        change.record(f"{kind} {item_id}", text, *undo_steps)
+    return change.report(text)
+
+
+def repeat_comment(comment: dict) -> list[str]:
+    """Return the text for writing a deleted comment again.
+
+    New comments always belong to the owner of the API key and get today's date. So the
+    text mentions who wrote it and when. With that it can be too long for one comment.
+    """
+    text = f"({author_and_date(comment)}) {comment['text']}"
+    return [
+        text[start : start + MAX_COMMENT_LENGTH]
+        for start in range(0, len(text), MAX_COMMENT_LENGTH)
+    ]
+
+
+def _deletion_path(comments_path: str) -> str:
+    """Return the address for deleting. The API spells this one without an 's'."""
+    return comments_path.replace("/designelements/", "/designelement/")
 
 
 def read_comments(project: Project, kind: str, item_id: int) -> list[dict]:
@@ -95,16 +135,17 @@ def describe_comments(project: Project, kind: str, item_id: int) -> list[str]:
     return lines
 
 
+def _find_comment(project: Project, kind: str, item: dict, comment_id: int) -> dict:
+    """Return one comment of a task or design element."""
+    for comment in read_comments(project, kind, id_of_item(kind, item)):
+        if comment["commentId"] == comment_id:
+            return comment
+    raise InvalidInputError(f"{item_label(kind, item)} has no comment {comment_id}.")
+
+
 def _own_comment(project: Project, kind: str, item: dict, comment_id: int) -> dict:
     """Return a comment that the user may edit."""
-    item_id = id_of_item(kind, item)
-    comments = read_comments(project, kind, item_id)
-    comments_by_id = {comment["commentId"]: comment for comment in comments}
-    comment = comments_by_id.get(comment_id)
-    if comment is None:
-        raise InvalidInputError(
-            f"{item_label(kind, item)} has no comment {comment_id}."
-        )
+    comment = _find_comment(project, kind, item, comment_id)
     author = author_of(comment)
     if author.get("id") != project.current_user_id():
         raise InvalidInputError(

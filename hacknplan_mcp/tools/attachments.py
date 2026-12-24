@@ -1,23 +1,24 @@
-"""Tools for files that are attached to tasks and design elements. They only read."""
+"""Tools for files that are attached to tasks and design elements."""
 
 from __future__ import annotations
 
 import binascii
 
+from hacknplan_mcp.changes import ChangeSet
 from hacknplan_mcp.errors import ApiError, InvalidInputError, UnreadableFileError
 from hacknplan_mcp.file_reader import Image, read_image, read_text
-from hacknplan_mcp.items import ITEM_KINDS, id_of_item, item_label, item_path
+from hacknplan_mcp.items import ITEM_KINDS, id_of_item, item_label, item_path, read_item
 from hacknplan_mcp.matching import find_match
 from hacknplan_mcp.project import Project
 from hacknplan_mcp.rendering import author_and_date
 from hacknplan_mcp.schema import integer, string
-from hacknplan_mcp.text import format_size, join_parts
+from hacknplan_mcp.text import format_size, join_parts, text_page
 from hacknplan_mcp.tools.inputs import TARGET_INPUTS, find_target
 from hacknplan_mcp.tools.registry import Tool
+from hacknplan_mcp.undo import restore_value, undoes
 
 MAX_ATTACHMENTS = 200
 MAX_FILE_SIZE = 25 * 1024 * 1024
-MAX_TEXT_LENGTH = 50_000  # characters per call
 
 
 @Tool(
@@ -54,7 +55,7 @@ def read_attachment(
     title = f"{file['name']} ({format_size(len(data))})"
     text = read_text(data)
     if text is not None:
-        return _text_page(title, text, start)
+        return text_page(title, text, start)
 
     image, note = _open_image(project, file, data)
     return [
@@ -73,6 +74,71 @@ def read_attachments(project: Project, kind: str, item_id: int) -> list[dict]:
     return list(project.api.iterate_list(path, MAX_ATTACHMENTS))
 
 
+@Tool(
+    title="Choose a card picture",
+    access="write",
+    areas=("tasks",),
+    inputs={
+        "task": integer("Task number"),
+        "attachment": string("Name or id of an attached image, '' for no picture"),
+    },
+    required=("task",),
+)
+def set_card_picture(project: Project, task: int, attachment: str = "") -> str:
+    """Show an attached image on the card of a task, or take the picture off."""
+    project.settings.require_read("attachments")
+    item = read_item(project, "task", task)
+    attachments = read_attachments(project, "task", task)
+    old_id = _card_picture_of(attachments)
+    new_id = None
+    if attachment.strip():
+        images = [
+            (entry["attachmentId"], entry["file"]["name"])
+            for entry in attachments
+            if entry["file"].get("isImage")
+        ]
+        new_id = find_match("attached image", images, attachment)
+    if new_id == old_id:
+        return f"The card of {item_label('task', item)} looks like this already."
+    with ChangeSet(project) as change:
+        _change_card_picture(project, task, old_id, new_id)
+        note = "card picture chosen" if new_id else "card picture taken off"
+        undo_step = {"card_picture": task, "old": old_id, "new": new_id}
+        change.record_note("task", item, note, undo_step)
+    return change.report(f"{item_label('task', item)}: {note}")
+
+
+def _card_picture_of(attachments: list[dict]) -> int | None:
+    """Return the id of the attachment that is shown on the card."""
+    for attachment in attachments:
+        if attachment.get("isCardPicture"):
+            return attachment["attachmentId"]
+    return None
+
+
+def _change_card_picture(
+    project: Project, task_id: int, old_id: int | None, new_id: int | None
+) -> None:
+    """Choose another picture. The same request chooses one and takes it off again."""
+    path = item_path(project, "task", task_id, "attachments")
+    project.api.put(f"{path}/{new_id or old_id}", None)
+    if _card_picture_of(read_attachments(project, "task", task_id)) != new_id:
+        raise ApiError("Hack'n'Plan didn't change the card picture.")
+
+
+@undoes("card_picture")
+def _restore_card_picture(project: Project, step: dict, text: str) -> str:
+    """Show the old picture again."""
+    task_id = step["card_picture"]
+    current_id = _card_picture_of(read_attachments(project, "task", task_id))
+    return restore_value(
+        current_id,
+        step,
+        lambda old_id: _change_card_picture(project, task_id, current_id, old_id),
+        text,
+    )
+
+
 def describe_attachments(project: Project, kind: str, item_id: int) -> list[str]:
     """List the attached files, unless config.ini hides them."""
     if not project.settings.can_read("attachments"):
@@ -83,6 +149,7 @@ def describe_attachments(project: Project, kind: str, item_id: int) -> list[str]
             f"id {attachment['attachmentId']}",
             format_size(_announced_size(attachment["file"])),
             author_and_date(attachment),
+            "card picture" if attachment.get("isCardPicture") else "",
             separator=", ",
         )
         lines.append(f"- {attachment['file']['name']} ({details})")
@@ -107,18 +174,6 @@ def _find_file(project: Project, kind: str, item: dict, wanted: str | None) -> d
         options = ", ".join(f"{name} (id {file_id})" for file_id, name in names)
         raise InvalidInputError(f"Which attachment? Available: {options}.")
     return files[find_match("attachment", names, wanted)]
-
-
-def _text_page(title: str, text: str, start: int) -> str:
-    """Return as much of a text as fits into one answer."""
-    end = start + MAX_TEXT_LENGTH
-    if len(text) <= MAX_TEXT_LENGTH:
-        return f"{title}:\n{text}"
-    page = f"{title}, characters {start} to {min(end, len(text))} of {len(text)}:\n"
-    page += text[start:end]
-    if end < len(text):
-        page += f"\n[Continue with start={end}]"
-    return page
 
 
 def _open_image(project: Project, file: dict, data: bytes) -> tuple[Image, str]:

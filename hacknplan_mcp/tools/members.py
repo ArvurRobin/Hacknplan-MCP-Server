@@ -1,4 +1,4 @@
-"""The tool that invites people to a project.
+"""The tool that invites people to a project. roles.py changes what they may do.
 
 Removing somebody isn't possible with this server on purpose.
 """
@@ -39,7 +39,11 @@ def invite_member(
     if not re.fullmatch(r"[^@\s]+@[^@\s]+\.[^@\s]+", email):
         raise InvalidInputError(f"'{email}' is not an email address.")
     body = {"email": email, "isAdmin": False, "isGuest": guest}
-    role_id = _find_role_id(project, role, guest)
+    role_id = None
+    if role.strip():
+        role_id = find_harmless_role(project, role)
+    elif not guest:
+        _check_no_role_is_needed(project)
     if role_id is not None:
         body["roleId"] = role_id
 
@@ -62,18 +66,21 @@ def invite_member(
     return change.report(f"Hack'n'Plan is inviting {email} by email {invited_as}")
 
 
-def _find_role_id(project: Project, wanted: str, guest: bool) -> int | None:
-    """Find the role for a new member. Roles with admin rights are not allowed."""
-    roles = {entry["roleId"]: entry for entry in project.entries("role")}
-    if wanted.strip():
-        role_id = project.id_of("role", wanted)
-        if roles[role_id].get("isAdmin"):
+def find_harmless_role(project: Project, wanted: str) -> int:
+    """Find a role by its name or id. Roles with admin rights are not allowed."""
+    role_id = project.id_of("role", wanted)
+    for entry in project.entries("role"):
+        if entry["roleId"] == role_id and entry.get("isAdmin"):
             raise InvalidInputError(
-                f"The role {roles[role_id]['name']} has admin rights. Those can "
-                "only be given in Hack'n'Plan itself."
+                f"The role {entry['name']} has admin rights. Those can only be given "
+                "or changed in Hack'n'Plan itself."
             )
-        return role_id
-    names = [entry["name"] for entry in roles.values() if not entry.get("isAdmin")]
-    if names and not guest:
+    return role_id
+
+
+def _check_no_role_is_needed(project: Project) -> None:
+    """Ask for a role if the project has any that can be given to a new member."""
+    roles = project.entries("role")
+    names = [entry["name"] for entry in roles if not entry.get("isAdmin")]
+    if names:
         raise InvalidInputError(f"Which role? Available: {', '.join(names)}.")
-    return None
