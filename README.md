@@ -2,7 +2,7 @@
 
 Lets your AI work with your Hack'n'Plan projects. It speaks the Model Context Protocol (MCP), an open standard, so you can use Claude, Mistral, Perplexity, Codex, Gemini CLI and others, even several at once. [Which AIs work](#which-ais-work) has the details, including why ChatGPT's website can't connect yet.
 
-The server runs on your own Linux server and sleeps when nobody needs it. This is version 1.7.2 ([what changed](CHANGELOG.md)).
+The server runs on your own Linux server and sleeps when nobody needs it. This is version 1.7.3 ([what changed](CHANGELOG.md)).
 
 ## Quick start (Ubuntu and Debian)
 
@@ -277,9 +277,11 @@ If you allow or forbid whole areas under `[permissions]`, start a new chat so th
 
 ### What comes back after deleting a task
 
-Undo creates the task again with a new number. Description, board, stage, tags, members, subtasks and dependencies are the same as before. Hack'n'Plan always files new comments and logged time under the owner of the API key and with today's date, so their text says who wrote them originally and when.
+Undo creates the task again with a new number. Description, board, stage, tags, members, subtasks and dependencies are the same as before, and tasks that waited for the deleted one wait for the new one. Hack'n'Plan always files new comments and logged time under the owner of the API key and with today's date, so their text says who wrote them originally and when.
 
-Two things are lost: attached files, which is why the AI has to ask you before it deletes a task with files, and the links of other tasks that depended on the deleted one.
+Attached files are lost. That's why the AI has to ask you before it deletes a task with files.
+
+If you deleted several things that belong together, such as a task and then its board, take the changes back one by one, beginning with the latest. The task then finds its way to the new board.
 
 ## Updating and removing
 

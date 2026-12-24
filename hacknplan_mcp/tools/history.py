@@ -10,6 +10,7 @@ from hacknplan_mcp.items import ITEM_KINDS, KINDS_IN_SHORT_LISTS
 from hacknplan_mcp.project import Project
 from hacknplan_mcp.schema import integer
 from hacknplan_mcp.text import nested
+from hacknplan_mcp.tools.planning import keep_default_board
 from hacknplan_mcp.tools.registry import Tool
 from hacknplan_mcp.tools.task_filter import tasks_with_tag
 from hacknplan_mcp.undo import take_back
@@ -93,7 +94,9 @@ def undo_change(context: Context, change: int | None = None) -> str:
             if reason_to_keep and entry in new_items:
                 results.append(f"Left in place, {reason_to_keep}: {entry['text']}")
             else:
-                results += take_back(project, entry)
+                is_new_board = entry in new_items and entry["item"].startswith("board ")
+                with keep_default_board(project, is_needed=is_new_board):
+                    results += take_back(project, entry)
     finally:
         context.forget_everything()
     context.undo_log.mark_undone(chosen.number)

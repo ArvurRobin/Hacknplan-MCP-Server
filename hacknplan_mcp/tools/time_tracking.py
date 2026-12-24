@@ -8,9 +8,16 @@ from hacknplan_mcp.changes import ChangeSet
 from hacknplan_mcp.errors import InvalidInputError, NotFoundError
 from hacknplan_mcp.items import item_label, item_path, read_item
 from hacknplan_mcp.project import Project
-from hacknplan_mcp.rendering import author_and_date, author_of
+from hacknplan_mcp.rendering import author_and_date, author_of, signed
 from hacknplan_mcp.schema import array, integer, number, record, string
-from hacknplan_mcp.text import format_amount, format_date, join_parts, parse_date
+from hacknplan_mcp.text import (
+    format_amount,
+    format_date,
+    join_parts,
+    nested,
+    parse_date,
+)
+from hacknplan_mcp.tools.comments import read_comments
 from hacknplan_mcp.tools.inputs import DATE
 from hacknplan_mcp.tools.registry import Tool
 from hacknplan_mcp.tools.task_filter import (
@@ -137,10 +144,19 @@ def delete_time_entry(project: Project, task_id: int, entry_id: int) -> str:
         f"Deleted time entry {entry_id} ({project.effort(entry['value'])}) from "
         f"{item_label('task', task)}"
     )
+    # Hack'n'Plan shows the comment of an entry on the task, but doesn't delete it
+    comment_ids = [
+        comment["commentId"]
+        for comment in read_comments(project, "task", task_id)
+        if nested(comment, "workLog", "workLogId") == entry_id
+    ]
     undo_step = {"call": "POST", "path": path, "body": repeat_time_entry(entry)}
     with ChangeSet(project) as change:
         project.api.delete(f"{path}/{entry_id}")
         change.record(f"task {task_id}", text, undo_step)
+        for comment_id in comment_ids:
+            comment_path = item_path(project, "task", task_id, "comments", comment_id)
+            project.api.delete(comment_path)
     return change.report(text)
 
 
@@ -150,7 +166,7 @@ def repeat_time_entry(entry: dict) -> dict:
     New entries always belong to the owner of the API key and get today's date. So the
     comment mentions who worked and when.
     """
-    comment = f"({author_and_date(entry)}) {entry.get('comment') or ''}"
+    comment = signed(entry, entry.get("comment") or "")
     return {"value": entry["value"], "comment": comment[:MAX_COMMENT_LENGTH]}
 
 

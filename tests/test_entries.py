@@ -59,6 +59,29 @@ class DeletionTest(ToolTest):
         self.assertEqual(restored["value"], 2)
         self.assertIn("Wings", restored["comment"])
 
+    def test_comment_of_a_time_entry(self):
+        entry = self.api.add_entry(self.logs, value=2, comment="Wings")
+        log = {"workLogId": entry}
+        self.api.add_entry(self.comments, text="Wings", workLog=log)
+        self.delete("time_entry", entry, in_task=self.task)
+        self.assertEqual(self.api.entries[self.comments], [])
+
+    def test_time_entry_without_comment(self):
+        entry = self.api.add_entry(self.logs, value=2, comment=None)
+        self.delete("time_entry", entry, in_task=self.task)
+        self.run_tool("undo_change")
+        (restored,) = self.api.entries[self.logs]
+        self.assertEqual(restored["comment"], "(anna, 2026-12-23)")
+
+    def test_first_author_stays(self):
+        comment = self.api.add_entry(self.comments, text="Too large")
+        for _ in range(2):
+            self.delete("comment", comment, in_task=self.task)
+            self.run_tool("undo_change")
+            (restored,) = self.api.entries[self.comments]
+            comment = restored["commentId"]
+        self.assertEqual(restored["text"], "(anna, 2026-12-23) Too large")
+
     def test_mistakes(self):
         log = {"workLogId": 7}
         comment = self.api.add_entry(self.comments, text="1 h", workLog=log)
@@ -66,6 +89,8 @@ class DeletionTest(ToolTest):
             self.delete("comment", comment, in_task=self.task)
         with self.assertRaisesRegex(InvalidInputError, "no comment 999"):
             self.delete("comment", 999, in_task=self.task)
+        with self.assertRaisesRegex(InvalidInputError, "in_design_element"):
+            self.delete("comment", comment)
         with self.assertRaisesRegex(InvalidInputError, "in_task"):
             self.delete("time_entry", 7)
 

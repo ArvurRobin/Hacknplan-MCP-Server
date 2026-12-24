@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+from collections.abc import Iterator
+from contextlib import contextmanager
+
 from hacknplan_mcp.changes import ChangeSet
 from hacknplan_mcp.errors import InvalidInputError
 from hacknplan_mcp.items import id_of_item, item_label, read_item, set_closed
@@ -193,6 +196,25 @@ def set_default_board(project: Project, board_id: int | None) -> None:
     else:
         project.api.post(path, board_id)
     project.forget("board")
+
+
+@contextmanager
+def keep_default_board(project: Project, is_needed: bool = True) -> Iterator[None]:
+    """Make sure that deleting a board doesn't change the default board.
+
+    Hack'n'Plan makes the first board of the project the default one then, even if
+    another board was deleted.
+    """
+    if not is_needed:
+        yield
+        return
+    project.forget("board")
+    old_id = project.default_board_id()
+    yield
+    project.forget("board")
+    remaining_ids = [board["boardId"] for board in project.entries("board")]
+    if old_id in remaining_ids and project.default_board_id() != old_id:
+        set_default_board(project, old_id)
 
 
 def _describe_result(kind: str, item: dict, notes: list[str]) -> str:

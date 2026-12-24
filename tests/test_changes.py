@@ -55,6 +55,31 @@ class SubtaskTest(ToolTest):
             self.update_task(self.task, order_subtasks=["C", "B"])
 
 
+class BlockedTaskTest(ToolTest):
+    """Hack'n'Plan doesn't move a task to another stage while it waits for others."""
+
+    def setUp(self):
+        super().setUp()
+        self.first = self.api.add_task("First")
+
+    def test_new_task_in_another_stage(self):
+        entry = {"title": "Second", "category": "Bug", "stage": "Completed"}
+        entry["depends_on"] = [self.first]
+        answer = self.run_tool("create_tasks", tasks=[entry])
+        self.assertIn(f"moved to Completed | depends on #{self.first}", answer)
+        task = self.api.tasks[max(self.api.tasks)]
+        self.assertEqual((task["stageId"], task["dependencyIds"]), (2, [self.first]))
+
+    def test_remove_a_dependency_and_move(self):
+        task = self.api.add_task("Second", dependencyIds=[self.first])
+        self.update_task(task, stage="Completed", no_longer_depends_on=[self.first])
+        self.assertEqual(self.api.tasks[task]["stageId"], 2)
+        self.assertEqual(self.api.tasks[task]["dependencyIds"], [])
+        self.run_tool("undo_change")
+        self.assertEqual(self.api.tasks[task]["stageId"], 1)
+        self.assertEqual(self.api.tasks[task]["dependencyIds"], [self.first])
+
+
 class ConversionTest(ToolTest):
     """Tasks become user stories and the other way round."""
 

@@ -36,7 +36,9 @@ NEW_TASK_INPUT = record(
 
 # A task that is about to be created. If it belongs to a story from the same call,
 # 'new_story' is the title of the story, because there is no number for it yet.
-NewTask = namedtuple("NewTask", "fields stage_id new_story")
+# Hack'n'Plan doesn't move a task to another stage while it waits for others, so
+# 'later_dependencies' are added after that.
+NewTask = namedtuple("NewTask", "fields stage_id new_story later_dependencies")
 
 
 @Tool(
@@ -71,6 +73,10 @@ def create_tasks(project: Project, tasks: list[dict], **shared_fields: str) -> s
             line = f"Created {describe_task(project, task)}"
             if plan.stage_id is not None:
                 line += _move_to_stage(project, task, plan.stage_id)
+            for required_id in plan.later_dependencies:
+                path = item_path(project, "task", task["workItemId"], "dependencies")
+                project.api.post(path, required_id)
+                line += f" | depends on #{required_id}"
             lines.append(line)
     return change.report(*lines)
 
@@ -108,12 +114,15 @@ def _plan_task(
         project.member_id(name) for name in request.get("assign", [])
     ]
     fields["subTasks"] = request.get("subtasks")
-    fields["dependencyIds"] = request.get("depends_on")
+    dependencies = request.get("depends_on", [])
+    if stage_id is None:
+        fields["dependencyIds"] = dependencies
+        dependencies = []
 
     new_story = None
     if normalize(request.get("story", "")):
         fields["parentId"], new_story = _find_story(request, earlier_plans)
-    return NewTask(fields, stage_id, new_story)
+    return NewTask(fields, stage_id, new_story, dependencies)
 
 
 def _find_story(

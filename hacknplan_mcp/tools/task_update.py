@@ -53,8 +53,15 @@ LINK_INPUTS = {
     "depends_on": LinkInput(DEPENDENCY, "dependencies", is_added=True),
     "no_longer_depends_on": LinkInput(DEPENDENCY, "dependencies", is_added=False),
 }
-# One id that has to be added or removed, and the note about it for the answer
-Link = namedtuple("Link", "list_name linked_id is_added note")
+
+
+class Link(namedtuple("Link", "list_name linked_id is_added note")):
+    """One id that has to be added or removed, and the note about it."""
+
+    @property
+    def is_old_dependency(self) -> bool:
+        """Return whether the task doesn't have to wait for this one any more."""
+        return self.list_name == "dependencies" and not self.is_added
 
 
 @Tool(
@@ -110,10 +117,13 @@ class TaskUpdate:
             place = place_of_story(self._project, story_id)
             self._fields = {"parentId": story_id, **place, **self._fields}
         steps = steps_for_tasks_of(self._project, self._task, self._fields)
-        notes = change.update("task", self._task, self._fields, *steps)
-        for link in self._links:
-            self._apply_link(change, link)
-            notes.append(link.note)
+        # A task that waits for others can't be moved to another stage, so old
+        # dependencies are removed before that, and new ones are added afterwards
+        first_links = [e for e in self._links if e.is_old_dependency]
+        other_links = [e for e in self._links if not e.is_old_dependency]
+        notes = self._apply_links(change, first_links)
+        notes += change.update("task", self._task, self._fields, *steps)
+        notes += self._apply_links(change, other_links)
         notes += self._subtasks.apply(change)
         if self._request.get("comment"):
             add_comment(change, "task", self._task, self._request["comment"])
@@ -184,6 +194,12 @@ class TaskUpdate:
         if list_name == "users":
             return self._project.member_id(str(wanted))
         return int(wanted)
+
+    def _apply_links(self, change: ChangeSet, links: list[Link]) -> list[str]:
+        """Add or remove tags, members or dependencies, and return notes about it."""
+        for link in links:
+            self._apply_link(change, link)
+        return [link.note for link in links]
 
     def _apply_link(self, change: ChangeSet, link: Link) -> None:
         """Add or remove one tag, member or dependency."""

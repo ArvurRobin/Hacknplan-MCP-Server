@@ -1,5 +1,18 @@
 # Changelog
 
+## 1.7.3 (2026-12-24)
+
+Deleting was tested with the real Hack'n'Plan. `config.ini` doesn't need any changes.
+
+### Fixed
+
+- **Bringing back several deleted things** that belong together, such as a task and its board or a design element and its parent. The second one wasn't found, because it had a new number.
+- **The default board** changed whenever another board was deleted.
+- **Tasks that wait for others** can't change their stage in Hack'n'Plan. A deleted one now returns to its stage, and a stage can be set together with `depends_on` or `no_longer_depends_on`.
+- **Tasks that waited for a deleted task** wait for it again after an undo.
+- **Deleting logged time** left its comment on the task.
+- **Smaller things:** a comment that is deleted and brought back twice only names its author once, and the answer to an undo mentions attached files that are lost.
+
 ## 1.7.2 (2026-12-24)
 
 Attaching files and changing the project settings were tested with the real Hack'n'Plan. `config.ini` doesn't need any changes.
