@@ -83,7 +83,7 @@ def upload_attachment(
         attachments = read_attachments(project, kind, item_id)
         added = [e for e in attachments if e["attachmentId"] not in old_ids]
         if len(added) == 1:  # otherwise somebody else has attached one just now
-            # If the project has a file with this name already, the new one gets a number
+            # If the name is taken in this project, Hack'n'Plan adds a number to it
             name = added[0]["file"]["name"]
             address = f"{path}/{added[0]['attachmentId']}"
             undo_steps = [{"call": "DELETE", "path": address}]

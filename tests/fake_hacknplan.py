@@ -215,6 +215,8 @@ class FakeHackNPlan(HackNPlanApi):
             return 200, entries
         id_field = next(field for field in entries[0] if field.endswith("Id"))
         if method == "POST":
+            if name == "stages" and not (body.get("color") and body.get("icon")):
+                return 500, None
             entries.append({id_field: self._new_id() + 1000, **body})
             return 201, entries[-1]
         (entry,) = [e for e in entries if e[id_field] == int(entry_id)]
@@ -513,7 +515,12 @@ def _access(section_id: int, name: str, can_write: bool) -> dict:
 def _show_stage(stage_id: int) -> dict:
     """Return a stage. Only the last one closes tasks."""
     status = "closed" if stage_id == len(STAGES) else "created"
-    return {"stageId": stage_id, "name": STAGES[stage_id], "status": status}
+    return {
+        "stageId": stage_id,
+        "name": STAGES[stage_id],
+        "status": status,
+        "icon": "check" if status == "closed" else "calendar",
+    }
 
 
 def _names(names: dict[int, str], id_field: str) -> list[dict]:

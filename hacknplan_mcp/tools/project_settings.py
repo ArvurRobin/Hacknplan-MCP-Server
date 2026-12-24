@@ -21,6 +21,7 @@ from hacknplan_mcp.tools.registry import Tool
 from hacknplan_mcp.undo import undoes
 
 MAX_ENTRIES = 25
+DEFAULT_ICON = "calendar"  # Hack'n'Plan uses it for the stage "Planned"
 LISTS = ("stage", "category", "importance_level", "design_element_type")
 
 ENTRY_INPUT = record(
@@ -97,7 +98,7 @@ def save_project_list(project: Project, entries: list[dict], **inputs: str) -> s
         fields = _translate(project, kind, request)
         is_default = fields.pop("isDefault", None)
         plan = EntryPlan(project, kind, existing_entry, fields)
-        _check_is_complete(project, plan)
+        _complete_new_stage(project, plan)
         plans.append(plan)
         if is_default is False or (is_default and new_default):
             raise InvalidInputError(
@@ -150,14 +151,26 @@ def _known_statuses(project: Project) -> list[str]:
     return list(dict.fromkeys(statuses))
 
 
-def _check_is_complete(project: Project, plan: EntryPlan) -> None:
-    """Make sure that a new stage has everything that Hack'n'Plan needs."""
+def _complete_new_stage(project: Project, plan: EntryPlan) -> None:
+    """Add what Hack'n'Plan needs for a new stage. Everything else stays as it is.
+
+    Without an icon, Hack'n'Plan answers with error 500. The API reference has no list
+    of icons, so the new stage gets the one of a stage with the same status.
+    """
     if plan.kind != "stage" or plan.item is not None:
         return
     if "status" not in plan.fields:
         known = ", ".join(_known_statuses(project))
         raise InvalidInputError(f"A new stage needs a 'status'. Known: {known}")
     plan.fields.setdefault("isUnblocker", is_closed_stage(plan.fields))
+    plan.fields["icon"] = next(
+        (
+            stage["icon"]
+            for stage in project.entries("stage")
+            if stage.get("icon") and stage["status"] == plan.fields["status"]
+        ),
+        DEFAULT_ICON,
+    )
 
 
 def _choose_default(change: ChangeSet, level: dict) -> list[str]:
